@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
 )
@@ -70,49 +69,23 @@ func decryptIdCard(value string) string {
 	return string(decrypted)
 }
 
-// normalizeRelationPair 返回规范有序的两个人 id(person_a 为较小者)。
-func normalizeRelationPair(a, b string) (string, string) {
-	if a > b {
-		return b, a
-	}
-	return a, b
-}
-
-// personSearchText 构造人员聚合检索列:姓名两形态(姓+名 / 名+空格+姓)
-// + 昵称 + 单位名 + 职务。无分隔符直接拼接(宁多召回,接受跨字段交界误命中),
-// 字段留空即跳过。手机号不进聚合列(检索侧单独分支);历史任职不参与(只取当前单位)。
-// 单位名经 resolveOrgName 取自已提交的组织行:组织改名级联挂在提交后钩子,
-// 保证重算关联人员时读到的已是新单位名。
-func personSearchText(lastName, firstName, nickname, orgName, adminPosition, techTitle string) string {
+// personSearchText 构造人员聚合检索列:姓名两形态(姓+名 / 名+空格+姓)+ 昵称。
+// 无分隔符直接拼接(宁多召回,接受跨字段交界误命中),字段留空即跳过。
+// 手机号不进聚合列(检索侧单独分支);单位与职务改由 events 承载,
+// 不再进聚合列——否则人员行无法随事件变更保持同步。
+func personSearchText(lastName, firstName, nickname string) string {
 	return lastName + firstName +
 		firstName + " " + lastName +
-		nickname + orgName + adminPosition + techTitle
-}
-
-// resolveOrgName 解析当前任职单位的名称(id 为空或查不到时返回空串)。
-// base 必须是调用方事件提供的 App:合并等场景在事务内保存人员时,
-// 只有用事务 App 才能读到同一事务里刚改的组织名,读 app.pb 会拿到旧值。
-func (app *application) resolveOrgName(base core.App, currentOrgID string) string {
-	if currentOrgID == "" {
-		return ""
-	}
-	org, err := base.FindRecordById("organizations", currentOrgID)
-	if err != nil {
-		return "" // 单位被并发删除等异常:单位名留空,不阻断保存
-	}
-	return org.GetString("name")
+		nickname
 }
 
 // syncPersonSearchText 按聚合口径重算并覆盖 search_text(所有写路径共用),
-// 返回算出的值供回填做幂等比对。base 为事件提供的 App(见 resolveOrgName)。
-func (app *application) syncPersonSearchText(base core.App, record *core.Record) string {
+// 返回算出的值供回填做幂等比对。
+func syncPersonSearchText(record *core.Record) string {
 	want := personSearchText(
 		record.GetString("last_name"),
 		record.GetString("first_name"),
 		record.GetString("nickname"),
-		app.resolveOrgName(base, record.GetString("current_org_id")),
-		record.GetString("admin_position"),
-		record.GetString("tech_title"),
 	)
 	record.Set("search_text", want)
 	return want
@@ -140,9 +113,6 @@ func (app *application) syncPersonSearchTexts(base core.App) {
 			rec.GetString("last_name"),
 			rec.GetString("first_name"),
 			rec.GetString("nickname"),
-			app.resolveOrgName(base, rec.GetString("current_org_id")),
-			rec.GetString("admin_position"),
-			rec.GetString("tech_title"),
 		)
 		if rec.GetString("search_text") == want {
 			continue
@@ -183,13 +153,6 @@ func (app *application) syncOrganizationSearchTexts(base core.App) {
 		log.Printf("organizations 检索列回填查询失败:%v", err)
 		return
 	}
-	// 回填期间的保存会触发 organizations 提交后级联(重写该组织下所有人员)。
-	// 首次导入 schema 后的首次启动会因此改写整张 persons 表、刷新 updated,
-	// 且人员钩子的校验错误会把组织回填带崩。回填期间置标志跳过级联;
-	// defer 复位,保证回填结束后的正常组织改名仍会级联。
-	app.orgSearchTextBackfillRunning.Store(true)
-	defer app.orgSearchTextBackfillRunning.Store(false)
-
 	// 先比对再 Set:算出值与现值相同时一个 Set 都不发,重复启动零写入、不污染 updated。
 	// 单条保存失败(如存量 importance_level 越界被钩子拒绝)只记日志并继续:
 	// 提前 return 会让后面的行永远留空,组织重名检测对它们失效。
@@ -223,16 +186,12 @@ func validateRating(v int, fieldName string) error {
 
 // setupPimHooks 注册 PIM 数据层的钩子:
 //  1. persons 记录保存前对 id_card 加密,并重算聚合检索列 search_text
-//     (OnModelCreate/OnModelUpdate 在校验前触发);钩子一律使用事件提供的 e.App,
-//     以便事务内(如合并)读到同一事务里的数据;
+//     (OnModelCreate/OnModelUpdate 在校验前触发);
 //  2. persons 记录响应序列化前对 id_card 解密(OnRecordEnrich,覆盖列表/详情/expand/管理后台);
 //  3. organizations 记录保存前校验评级并写入 search_text(trim 后的名称);
-//  4. 删除组织前,将引用该组织的 persons.current_org_id 置空
-//     (替代 SQL 的 ON DELETE SET NULL;0.39.4 的 relation 字段无该语义,
-//     cascadeDelete=false 会留下悬空 id);
-//  5. 组织改名时在提交后钩子(OnModelAfterUpdateSuccess)级联重算关联人员的
-//     search_text(保证读到新单位名);删除组织时在置空归属后立即重算;
-//     服务启动时全量回填 persons/organizations 存量数据的 search_text。
+//  4. 服务启动时全量回填 persons/organizations 存量数据的 search_text。
+//
+// 单位归属与职务已改由 events 承载,因此不再有组织改名/删除时的人员级联钩子。
 func (app *application) setupPimHooks() {
 	app.pb.OnModelCreate("persons").BindFunc(func(e *core.ModelEvent) error {
 		record := e.Model.(*core.Record)
@@ -240,7 +199,7 @@ func (app *application) setupPimHooks() {
 			return err
 		}
 		record.Set("id_card", encryptIdCard(record.GetString("id_card")))
-		app.syncPersonSearchText(e.App, record)
+		syncPersonSearchText(record)
 		return e.Next()
 	})
 
@@ -250,30 +209,12 @@ func (app *application) setupPimHooks() {
 			return err
 		}
 		record.Set("id_card", encryptIdCard(record.GetString("id_card")))
-		app.syncPersonSearchText(e.App, record)
+		syncPersonSearchText(record)
 		return e.Next()
 	})
 
 	app.pb.OnRecordEnrich("persons").BindFunc(func(e *core.RecordEnrichEvent) error {
 		e.Record.Set("id_card", decryptIdCard(e.Record.GetString("id_card")))
-		return e.Next()
-	})
-
-	// relations 记录保存前规范化 person_a/person_b 的字典序(person_a 为较小者),
-	// 覆盖前端与外部的所有写路径,配合唯一索引去重。
-	app.pb.OnModelCreate("relations").BindFunc(func(e *core.ModelEvent) error {
-		record := e.Model.(*core.Record)
-		a, b := normalizeRelationPair(record.GetString("person_a"), record.GetString("person_b"))
-		record.Set("person_a", a)
-		record.Set("person_b", b)
-		return e.Next()
-	})
-
-	app.pb.OnModelUpdate("relations").BindFunc(func(e *core.ModelEvent) error {
-		record := e.Model.(*core.Record)
-		a, b := normalizeRelationPair(record.GetString("person_a"), record.GetString("person_b"))
-		record.Set("person_a", a)
-		record.Set("person_b", b)
 		return e.Next()
 	})
 
@@ -293,55 +234,6 @@ func (app *application) setupPimHooks() {
 			return err
 		}
 		syncOrganizationSearchText(record)
-		return e.Next()
-	})
-
-	// 组织改名级联:无条件重算引用该组织的人员聚合列(组织数量小,成本可忽略)。
-	// 必须挂在提交后钩子(OnModelAfterUpdateSuccess):OnModelUpdate 在保存前触发,
-	// 循环里 resolveOrgName 走 DB 读取取到的还是旧单位名,会把人员聚合列回写旧名;
-	// 提交成功后再读,拿到的才是新单位名。
-	// 人员保存会再次触发 persons 的 OnModelUpdate 钩子,重复算列但幂等,无害。
-	app.pb.OnModelAfterUpdateSuccess("organizations").BindFunc(func(e *core.ModelEvent) error {
-		// 启动回填组织 search_text 期间跳过级联:回填的保存不是用户改名,
-		// 不应重写该组织下的整张人员记录(见 syncOrganizationSearchTexts)。
-		if app.orgSearchTextBackfillRunning.Load() {
-			return e.Next()
-		}
-		record := e.Model.(*core.Record)
-		persons, err := e.App.FindRecordsByFilter(
-			"persons", "current_org_id = {:id}", "-created", 0, 0, dbx.Params{"id": record.Id},
-		)
-		if err != nil {
-			return err
-		}
-		for _, p := range persons {
-			app.syncPersonSearchText(e.App, p)
-			if err := e.App.Save(p); err != nil {
-				return err
-			}
-		}
-		return e.Next()
-	})
-
-	app.pb.OnModelDelete("organizations").BindFunc(func(e *core.ModelEvent) error {
-		record := e.Model.(*core.Record)
-
-		// 置空引用该组织的所有人员的 current_org_id
-		persons, err := e.App.FindRecordsByFilter(
-			"persons", "current_org_id = {:id}", "-created", 0, 0, dbx.Params{"id": record.Id},
-		)
-		if err != nil {
-			return err
-		}
-		for _, p := range persons {
-			p.Set("current_org_id", "")
-			// 置空归属后重算聚合列,旧单位名随之从 search_text 中消失
-			app.syncPersonSearchText(e.App, p)
-			if err := e.App.Save(p); err != nil {
-				return err
-			}
-		}
-
 		return e.Next()
 	})
 

@@ -4,6 +4,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import type { PositionSlots } from '@/lib/position-slots'
 import { VCARD_QR_MAX_BYTES, buildVCardBytes } from '@/lib/vcard'
 import type { PersonWithOrg } from '@/services/api-persons'
 import { QRCodeSVG } from 'qrcode.react'
@@ -11,15 +12,21 @@ import { useMemo } from 'react'
 
 // 通讯录二维码弹窗:复用 buildVCard 生成完整 vCard,UTF-8 编码后由 QRCodeSVG
 // 渲染(纠错级别 L 容量最大);超出 2953 字节上限时仅提示不渲染二维码;
-// 二维码黑块白底固定不反色,白卡片包裹保证深浅主题均可扫描
+// 二维码黑块白底固定不反色,白卡片包裹保证深浅主题均可扫描。
+// 单位/职务来自「任职」事件的并列位次 positions,与导出 vCard 同源(ORG/TITLE 不丢)。
 export default function PersonQrDialog({
   person,
+  positions,
   onClose
 }: {
   person: PersonWithOrg
+  positions?: PositionSlots
   onClose: () => void
 }) {
-  const bytes = useMemo(() => buildVCardBytes(person), [person])
+  const bytes = useMemo(
+    () => buildVCardBytes(person, positions),
+    [person, positions]
+  )
   const overLimit = bytes.length > VCARD_QR_MAX_BYTES
 
   return (

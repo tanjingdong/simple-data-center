@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
 )
@@ -184,7 +183,7 @@ func TestMergeRecordPersonRules(t *testing.T) {
 		"trust_level": float64(3),
 	}
 
-	merged, err := mergeRecord(app.pb, mergeKindPersons, aFields, b)
+	merged, err := mergeRecord(mergeKindPersons, aFields, b)
 	if err != nil {
 		t.Fatalf("mergeRecord 失败: %v", err)
 	}
@@ -224,6 +223,121 @@ func TestMergeRecordPersonRules(t *testing.T) {
 	}
 }
 
+// TestPersonMergeFieldSpecsExcludeOrgAndTitleFields 单位与职务三项已改由 events 承载,
+// 不再属于人员合并的白名单:既不参与合并,也不写回 persons。
+func TestPersonMergeFieldSpecsExcludeOrgAndTitleFields(t *testing.T) {
+	excluded := []string{"current_org_id", "admin_position", "tech_title"}
+	for _, spec := range personMergeFieldSpecs {
+		for _, name := range excluded {
+			if spec.name == name {
+				t.Errorf("personMergeFieldSpecs 不应再包含字段 %q", name)
+			}
+		}
+	}
+}
+
+// TestMergeRecordPersonFieldRulesWithoutRelations 人员合并的字段规则与 relations 无关:
+// 文本两侧不同用半角逗号拼接、一侧为空取另一侧、单值优先 A、数字 0 视为未设置。
+// 走 mergeRecord + personMergeFieldSpecs 的真实路径,不复制规则实现。
+func TestMergeRecordPersonFieldRulesWithoutRelations(t *testing.T) {
+	app := newTestPimApp(t)
+
+	col, err := app.pb.FindCollectionByNameOrId("persons")
+	if err != nil {
+		t.Fatalf("查找 persons 集合失败: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		key        string
+		aFields    map[string]any
+		bFields    map[string]any
+		wantValue  any
+		wantResult string
+		wantRule   string
+	}{
+		{
+			name:       "文本两侧不同逗号拼接",
+			key:        "nickname",
+			aFields:    map[string]any{"nickname": "老张"},
+			bFields:    map[string]any{"nickname": "小张"},
+			wantValue:  "老张,小张",
+			wantResult: "老张,小张",
+			wantRule:   "concat",
+		},
+		{
+			name:       "文本 A 空取 B",
+			key:        "mobile",
+			aFields:    map[string]any{},
+			bFields:    map[string]any{"mobile": "13900000000"},
+			wantValue:  "13900000000",
+			wantResult: "13900000000",
+			wantRule:   "pick-b",
+		},
+		{
+			name:       "文本 B 空取 A",
+			key:        "mobile",
+			aFields:    map[string]any{"mobile": "13800000000"},
+			bFields:    map[string]any{},
+			wantValue:  "13800000000",
+			wantResult: "13800000000",
+			wantRule:   "pick-a",
+		},
+		{
+			name:       "单值优先 A",
+			key:        "gender",
+			aFields:    map[string]any{"gender": "女"},
+			bFields:    map[string]any{"gender": "男"},
+			wantValue:  "女",
+			wantResult: "女",
+			wantRule:   "pick-a",
+		},
+		{
+			name:       "数字 0 视为未设置取 B",
+			key:        "trust_level",
+			aFields:    map[string]any{"trust_level": float64(0)},
+			bFields:    map[string]any{"trust_level": 4},
+			wantValue:  4,
+			wantResult: "4",
+			wantRule:   "pick-b",
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			b := core.NewRecord(col)
+			for key, value := range tt.bFields {
+				b.Set(key, value)
+			}
+
+			merged, err := mergeRecord(mergeKindPersons, tt.aFields, b)
+			if err != nil {
+				t.Fatalf("mergeRecord 失败: %v", err)
+			}
+
+			var got *mergedField
+			for i := range merged {
+				if merged[i].key == tt.key {
+					got = &merged[i]
+					break
+				}
+			}
+			if got == nil {
+				t.Fatalf("缺少字段 %s", tt.key)
+			}
+			if got.value != tt.wantValue {
+				t.Errorf("%s.value = %#v, want %#v", tt.key, got.value, tt.wantValue)
+			}
+			if got.resultDisplay != tt.wantResult {
+				t.Errorf("%s.resultDisplay = %q, want %q", tt.key, got.resultDisplay, tt.wantResult)
+			}
+			if got.rule != tt.wantRule {
+				t.Errorf("%s.rule = %q, want %q", tt.key, got.rule, tt.wantRule)
+			}
+		})
+	}
+}
+
 // TestMergeRecordOrgRules 组织每个字段规则的单元覆盖(设计 §10 要求逐规则测试):
 // 名称 trim/same、type/phone/email/address/notes 拼接、importance_level 与 map 取 A。
 func TestMergeRecordOrgRules(t *testing.T) {
@@ -254,7 +368,7 @@ func TestMergeRecordOrgRules(t *testing.T) {
 		"importance_level": float64(4),
 	}
 
-	merged, err := mergeRecord(app.pb, mergeKindOrganizations, aFields, b)
+	merged, err := mergeRecord(mergeKindOrganizations, aFields, b)
 	if err != nil {
 		t.Fatalf("mergeRecord 失败: %v", err)
 	}
@@ -296,7 +410,7 @@ func TestMergeRecordOrgRules(t *testing.T) {
 	}
 
 	t.Run("未知类型返回错误", func(t *testing.T) {
-		_, err := mergeRecord(app.pb, mergeKind("users"), aFields, b)
+		_, err := mergeRecord(mergeKind("users"), aFields, b)
 		if err == nil || !strings.Contains(err.Error(), "未知的合并类型") {
 			t.Errorf("未知类型应返回错误,得到 %v", err)
 		}
@@ -327,8 +441,7 @@ func saveTestPerson(t *testing.T, app *application, lastName, firstName string, 
 }
 
 // saveTestOrganization 创建一条组织记录(importance_level 必须为 1-5)。
-// 可选 data 用于覆盖/补充字段(合并测试需要区分 A/B 的文本、URL、评级等)。
-func saveTestOrganization(t *testing.T, app *application, name string, data ...map[string]any) *core.Record {
+func saveTestOrganization(t *testing.T, app *application, name string) *core.Record {
 	t.Helper()
 	collection, err := app.pb.FindCollectionByNameOrId("organizations")
 	if err != nil {
@@ -337,30 +450,8 @@ func saveTestOrganization(t *testing.T, app *application, name string, data ...m
 	record := core.NewRecord(collection)
 	record.Set("name", name)
 	record.Set("importance_level", 3)
-	if len(data) > 0 {
-		for key, value := range data[0] {
-			record.Set(key, value)
-		}
-	}
 	if err := app.pb.Save(record); err != nil {
 		t.Fatalf("保存组织失败: %v", err)
-	}
-	return record
-}
-
-// saveTestRelation 创建一条关系(relations 钩子会规范化 person_a/person_b 顺序)。
-func saveTestRelation(t *testing.T, app *application, personA, personB, description string) *core.Record {
-	t.Helper()
-	collection, err := app.pb.FindCollectionByNameOrId("relations")
-	if err != nil {
-		t.Fatalf("查找 relations 集合失败: %v", err)
-	}
-	record := core.NewRecord(collection)
-	record.Set("person_a", personA)
-	record.Set("person_b", personB)
-	record.Set("relation_description", description)
-	if err := app.pb.Save(record); err != nil {
-		t.Fatalf("保存关系失败: %v", err)
 	}
 	return record
 }
@@ -380,141 +471,6 @@ func saveTestEvent(t *testing.T, app *application, summary string) *core.Record 
 		t.Fatalf("保存事件失败: %v", err)
 	}
 	return record
-}
-
-// relationRowsFor 返回所有引用该人员的关系行。
-func relationRowsFor(t *testing.T, app *application, personID string) []*core.Record {
-	t.Helper()
-	rows, err := app.pb.FindRecordsByFilter("relations",
-		"person_a = {:id} || person_b = {:id}", "", 0, 0, dbx.Params{"id": personID})
-	if err != nil {
-		t.Fatalf("查询人员关系失败: %v", err)
-	}
-	return rows
-}
-
-// relationPairRows 返回同时连接两个人员的关系行(用于断言重复对已去重)。
-func relationPairRows(t *testing.T, app *application, id1, id2 string) []*core.Record {
-	t.Helper()
-	matched := make([]*core.Record, 0, 1)
-	for _, row := range relationRowsFor(t, app, id1) {
-		other := row.GetString("person_a")
-		if other == id1 {
-			other = row.GetString("person_b")
-		}
-		if other == id2 {
-			matched = append(matched, row)
-		}
-	}
-	return matched
-}
-
-// TestCommitMergePersonRewritesRelations 人员合并要把关系改指到保留者:
-// 自关系删除、重复对描述拼接、其余改指;并且保留者要真正落库合并后的字段值。
-func TestCommitMergePersonRewritesRelations(t *testing.T) {
-	app := newTestPimApp(t)
-
-	orgA := saveTestOrganization(t, app, "甲公司")
-	orgB := saveTestOrganization(t, app, "乙公司")
-
-	// B 先建、A 后建:A 是正在编辑的记录,B 的 created 更早,保留者是 B。
-	// 两条记录的创建时间最小间隔 5ms,保证 created 排序确定(Windows 时钟精度)。
-	// A/B 的值刻意不同,以便断言保留者落库的是合并结果而不是原值。
-	b := saveTestPerson(t, app, "张", "三", map[string]any{
-		"nickname":       "老张",
-		"mobile":         "13900000000",
-		"current_org_id": orgB.Id,
-	})
-	time.Sleep(5 * time.Millisecond)
-	a := saveTestPerson(t, app, "张", "三", map[string]any{
-		"nickname":       "小张",
-		"mobile":         "13800000000",
-		"current_org_id": orgA.Id,
-	})
-	c := saveTestPerson(t, app, "李", "四", nil)
-	d := saveTestPerson(t, app, "王", "五", nil)
-
-	// 关系:B-C("旧")、A-C("新")、A-B、A-D
-	saveTestRelation(t, app, b.Id, c.Id, "旧")
-	saveTestRelation(t, app, a.Id, c.Id, "新")
-	saveTestRelation(t, app, a.Id, b.Id, "同事")
-	saveTestRelation(t, app, a.Id, d.Id, "朋友")
-
-	survivorID, err := app.commitMerge(app.pb, mergeRequest{
-		Kind:      mergeKindPersons,
-		EditingID: a.Id,
-		OtherID:   b.Id,
-		Fields: map[string]any{
-			"last_name":      "张",
-			"first_name":     "三",
-			"nickname":       "小张",
-			"mobile":         "13800000000",
-			"current_org_id": orgA.Id,
-			"trust_level":    float64(4),
-		},
-	})
-	if err != nil {
-		t.Fatalf("合并失败: %v", err)
-	}
-	if survivorID != b.Id {
-		t.Fatalf("created 更早的 B 应被保留(%s),得到 %s", b.Id, survivorID)
-	}
-	if _, err := app.pb.FindRecordById("persons", a.Id); err == nil {
-		t.Fatal("被合并的 A 应已删除")
-	}
-
-	// 保留者 B 必须真正收到合并结果:A 侧优先的 pick-a、两侧拼接的 concat,
-	// 以及保存时由 persons 钩子按新单位重算的 search_text。
-	survivor, err := app.pb.FindRecordById("persons", b.Id)
-	if err != nil {
-		t.Fatalf("重查保留者失败: %v", err)
-	}
-	if got := survivor.GetString("mobile"); got != "13800000000,13900000000" {
-		t.Errorf("保留者 mobile 应为两侧拼接,得到 %q", got)
-	}
-	if got := survivor.GetString("nickname"); got != "小张,老张" {
-		t.Errorf("保留者 nickname 应为 A,B 拼接,得到 %q", got)
-	}
-	if got := survivor.GetString("current_org_id"); got != orgA.Id {
-		t.Errorf("保留者 current_org_id 应取 A 侧单位 %s,得到 %s", orgA.Id, got)
-	}
-	if got := survivor.GetInt("trust_level"); got != 4 {
-		t.Errorf("保留者 trust_level 应取 A 侧值 4,得到 %d", got)
-	}
-	if got := survivor.GetString("search_text"); !strings.Contains(got, "甲公司") {
-		t.Errorf("保留者 search_text 应按合并后的单位(甲公司)重算,得到 %q", got)
-	}
-
-	// 含 A 的关系必须全部改指或删除(A-B 改指后成为自关系,应删除)
-	if rows := relationRowsFor(t, app, a.Id); len(rows) != 0 {
-		t.Fatalf("不应残留含 A 的关系,得到 %d 条", len(rows))
-	}
-
-	// 关系集合必须恰好是 B-C 与 B-D:既无残留,也无 (B,B) 自关系。
-	// (仅靠 person=id 查询返回 0 无法区分「自关系行已删」与「留待级联删除」。)
-	rows := relationRowsFor(t, app, b.Id)
-	if len(rows) != 2 {
-		t.Fatalf("合并后 B 应恰好有 2 条关系(B-C、B-D),得到 %d 条", len(rows))
-	}
-	for _, row := range rows {
-		if row.GetString("person_a") == row.GetString("person_b") {
-			t.Errorf("合并后不应存在自关系,得到行 %s", row.Id)
-		}
-	}
-
-	// B-C 只剩一条,描述按「已存在行在前、被吸收行在后」拼接
-	pair := relationPairRows(t, app, b.Id, c.Id)
-	if len(pair) != 1 {
-		t.Fatalf("B-C 应只剩一条关系,得到 %d 条", len(pair))
-	}
-	if got := pair[0].GetString("relation_description"); got != "旧,新" {
-		t.Errorf("B-C 描述应为 %q,得到 %q", "旧,新", got)
-	}
-
-	// A-D 改指为 B-D
-	if pair := relationPairRows(t, app, b.Id, d.Id); len(pair) != 1 {
-		t.Fatalf("A-D 应改指为 B-D,得到 %d 条", len(pair))
-	}
 }
 
 // TestCommitMergePersonRewritesEvents 事件摘要里的 [[p:被删者|label]] 要改指保留者,
@@ -546,31 +502,39 @@ func TestCommitMergePersonRewritesEvents(t *testing.T) {
 	}
 }
 
-// TestCommitMergeOrganizationRepointsPersons 组织合并要把 current_org_id 改指保留者,
-// 改指的人员要重算 search_text,事件里的 [[o:被删者|…]] 也要改指;
-// 保留者还必须真正收到合并结果(A/B 值刻意不同,落库值可区分)。
-func TestCommitMergeOrganizationRepointsPersons(t *testing.T) {
+// TestCommitMergeOrganizationCommits 组织合并走真实 commitMerge 路径:
+// 保留 created 更早的记录,保留者收到合成后的字段(文本拼接、单值/数字取 A),
+// 事件里指向被删组织的 [[o:…]] token 改指保留者。
+func TestCommitMergeOrganizationCommits(t *testing.T) {
 	app := newTestPimApp(t)
 
 	// A(editing,后建)与 B(先建)同名;保留者是 created 更早的 B。
-	b := saveTestOrganization(t, app, "甲公司", map[string]any{
-		"type":             "客户",
-		"phone":            "13900000000",
-		"email":            "b@example.com",
-		"address":          "地址B",
-		"importance_level": 3,
-	})
-	time.Sleep(5 * time.Millisecond)
-	a := saveTestOrganization(t, app, "甲公司", map[string]any{
-		"type":             "供应商",
-		"phone":            "13800000000",
-		"email":            "a@example.com",
-		"address":          "地址A",
-		"importance_level": 4,
-	})
+	b := saveTestOrganization(t, app, "甲公司")
+	b.Set("type", "客户")
+	b.Set("phone", "13900000000")
+	b.Set("email", "b@example.com")
+	b.Set("address", "地址B")
+	b.Set("notes", "备注B")
+	b.Set("map", "https://b.example.com")
+	b.Set("importance_level", 3)
+	if err := app.pb.Save(b); err != nil {
+		t.Fatalf("保存 B 组织字段失败: %v", err)
+	}
 
-	p := saveTestPerson(t, app, "张", "三", map[string]any{"current_org_id": a.Id})
-	q := saveTestPerson(t, app, "李", "四", map[string]any{"current_org_id": b.Id})
+	time.Sleep(5 * time.Millisecond)
+
+	a := saveTestOrganization(t, app, "甲公司")
+	a.Set("type", "供应商")
+	a.Set("phone", "13800000000")
+	a.Set("email", "a@example.com")
+	a.Set("address", "地址A")
+	a.Set("notes", "备注A")
+	a.Set("map", "https://a.example.com")
+	a.Set("importance_level", 4)
+	if err := app.pb.Save(a); err != nil {
+		t.Fatalf("保存 A 组织字段失败: %v", err)
+	}
+
 	event := saveTestEvent(t, app, "参加[[o:"+a.Id+"|甲公司]]年会")
 
 	survivorID, err := app.commitMerge(app.pb, mergeRequest{
@@ -583,6 +547,8 @@ func TestCommitMergeOrganizationRepointsPersons(t *testing.T) {
 			"phone":            "13800000000",
 			"email":            "a@example.com",
 			"address":          "地址A",
+			"notes":            "备注A",
+			"map":              "https://a.example.com",
 			"importance_level": float64(4),
 		},
 	})
@@ -596,7 +562,7 @@ func TestCommitMergeOrganizationRepointsPersons(t *testing.T) {
 		t.Fatal("被合并的 A 组织应已删除")
 	}
 
-	// 保留者 B 必须收到合并结果:名称取 A 的 trim 值,文本拼接 A,B,单值取 A
+	// 保留者 B 必须收到合并结果:名称取 A 的 trim 值,文本拼接 A,B,单值/数字取 A
 	survivor, err := app.pb.FindRecordById("organizations", b.Id)
 	if err != nil {
 		t.Fatalf("重查保留者失败: %v", err)
@@ -616,29 +582,23 @@ func TestCommitMergeOrganizationRepointsPersons(t *testing.T) {
 	if got := survivor.GetString("address"); got != "地址A,地址B" {
 		t.Errorf("保留者 address 应为两侧拼接,得到 %q", got)
 	}
+	if got := survivor.GetString("notes"); got != "备注A,备注B" {
+		t.Errorf("保留者 notes 应为两侧拼接,得到 %q", got)
+	}
+	if got := survivor.GetString("map"); got != "https://a.example.com" {
+		t.Errorf("保留者 map 应取 A 侧值,得到 %q", got)
+	}
 	if got := survivor.GetInt("importance_level"); got != 4 {
 		t.Errorf("保留者 importance_level 应取 A 侧值 4,得到 %d", got)
 	}
 
-	for _, person := range []*core.Record{p, q} {
-		reloaded, err := app.pb.FindRecordById("persons", person.Id)
-		if err != nil {
-			t.Fatalf("重查人员失败: %v", err)
-		}
-		if got := reloaded.GetString("current_org_id"); got != b.Id {
-			t.Errorf("人员 %s 的 current_org_id 应改为 B(%s),得到 %s", person.Id, b.Id, got)
-		}
-		if got := reloaded.GetString("search_text"); !strings.Contains(got, "甲公司") {
-			t.Errorf("人员 %s 的 search_text 应含单位名,得到 %q", person.Id, got)
-		}
-	}
-
-	reloaded, err := app.pb.FindRecordById("events", event.Id)
+	// 事件里指向被删组织的 token 改指保留者,label 保留
+	reloadedEvent, err := app.pb.FindRecordById("events", event.Id)
 	if err != nil {
 		t.Fatalf("重查事件失败: %v", err)
 	}
 	want := "参加[[o:" + b.Id + "|甲公司]]年会"
-	if got := reloaded.GetString("summary"); got != want {
+	if got := reloadedEvent.GetString("summary"); got != want {
 		t.Errorf("事件摘要应为 %q,得到 %q", want, got)
 	}
 }
@@ -707,27 +667,18 @@ func TestCommitMergeRejectsInvalidRequest(t *testing.T) {
 func TestBuildMergePreview(t *testing.T) {
 	app := newTestPimApp(t)
 
-	orgA := saveTestOrganization(t, app, "甲公司")
-	orgB := saveTestOrganization(t, app, "乙公司")
-	b := saveTestPerson(t, app, "张", "三", map[string]any{
-		"mobile":         "13900000000",
-		"current_org_id": orgB.Id,
-	})
+	b := saveTestPerson(t, app, "张", "三", map[string]any{"mobile": "13900000000"})
 	time.Sleep(5 * time.Millisecond)
-	a := saveTestPerson(t, app, "张", "三", map[string]any{
-		"mobile":         "13800000000",
-		"current_org_id": orgA.Id,
-	})
+	a := saveTestPerson(t, app, "张", "三", map[string]any{"mobile": "13800000000"})
 
 	preview, err := app.buildMergePreview(app.pb, mergeRequest{
 		Kind:      mergeKindPersons,
 		EditingID: a.Id,
 		OtherID:   b.Id,
 		Fields: map[string]any{
-			"last_name":      "张",
-			"first_name":     "三",
-			"mobile":         "13800000000",
-			"current_org_id": orgA.Id,
+			"last_name":  "张",
+			"first_name": "三",
+			"mobile":     "13800000000",
 		},
 	})
 	if err != nil {
@@ -770,11 +721,6 @@ func TestBuildMergePreview(t *testing.T) {
 	if mobile.A != "13800000000" || mobile.B != "13900000000" ||
 		mobile.Result != "13800000000,13900000000" || mobile.Rule != "concat" {
 		t.Errorf("mobile 行不符合预期: %+v", mobile)
-	}
-
-	org := byKey["current_org_id"]
-	if org.A != "甲公司" || org.B != "乙公司" || org.Result != "甲公司" || org.Rule != "pick-a" {
-		t.Errorf("current_org_id 行应显示单位名并优先 A: %+v", org)
 	}
 
 	// 预览只读:两条记录都还在
@@ -828,22 +774,6 @@ func TestMergeJSONFieldNames(t *testing.T) {
 	if req.Kind != mergeKindOrganizations || req.EditingID != "aaaaaaaaaaaaaaa" ||
 		req.OtherID != "bbbbbbbbbbbbbbb" || req.Fields["name"] != "甲" {
 		t.Errorf("请求 JSON 字段解析不符合约定: %+v", req)
-	}
-}
-
-// TestDisplayOrg 预览的关系列:已存在显示名称,空 id 显示空串,查不到显示（已删除）。
-func TestDisplayOrg(t *testing.T) {
-	app := newTestPimApp(t)
-	org := saveTestOrganization(t, app, "甲公司")
-
-	if got := displayOrg(app.pb, org.Id); got != "甲公司" {
-		t.Errorf("已存在组织应显示名称,得到 %q", got)
-	}
-	if got := displayOrg(app.pb, ""); got != "" {
-		t.Errorf("空 id 应显示空串,得到 %q", got)
-	}
-	if got := displayOrg(app.pb, "aaaaaaaaaaaaaaa"); got != "（已删除）" {
-		t.Errorf("不存在的组织应显示（已删除）,得到 %q", got)
 	}
 }
 

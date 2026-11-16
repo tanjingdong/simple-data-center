@@ -3,6 +3,7 @@ import {
   buildDuplicatePersonFilter,
   buildPersonFilter,
   buildPersonListFilter,
+  buildPersonsByIdsFilter,
   emptyPersonFilters,
   escapeFilterValue,
   hasDuplicateCriteria,
@@ -40,6 +41,18 @@ describe('buildPersonFilter', () => {
     expect(filter).toContain("native_place~'湖南'")
     expect(filter).toContain('trust_level=4')
     expect(filter).toContain(' && ')
+  })
+
+  // 直查一路与其它 filter 同口径:含单引号/反斜杠的查询词必须转义,
+  // 否则拼出的 filter 表达式非法,PB 直接 400,整页检索报错。
+  it('查询词中的单引号与反斜杠被转义', () => {
+    const filter = buildPersonFilter({
+      ...emptyPersonFilters,
+      query: "a'b\\c"
+    })
+    expect(filter).toBe("(search_text~'a\\'b\\\\c' || mobile~'a\\'b\\\\c')")
+    // 未转义的裸引号不得出现在表达式里
+    expect(filter).not.toContain("~'a'b")
   })
 })
 
@@ -164,6 +177,27 @@ describe('hasDuplicateCriteria', () => {
     expect(
       hasDuplicateCriteria({ lastName: '', firstName: '', mobile: '135' })
     ).toBe(true)
+  })
+})
+
+describe('buildPersonsByIdsFilter', () => {
+  const A = 'aaaaaaaaaaaaaaa'
+  const B = 'bbbbbbbbbbbbbbb'
+
+  it('多个 id 以 || 连接并整体加括号', () => {
+    expect(buildPersonsByIdsFilter([A, B])).toBe(`(id='${A}' || id='${B}')`)
+  })
+
+  it('单个 id 也加括号,便于与其它条件 && 组合', () => {
+    expect(buildPersonsByIdsFilter([A])).toBe(`(id='${A}')`)
+  })
+
+  it('空数组返回空串(调用方据此跳过回查)', () => {
+    expect(buildPersonsByIdsFilter([])).toBe('')
+  })
+
+  it('id 中的单引号被转义,不会拼坏过滤器', () => {
+    expect(buildPersonsByIdsFilter(["a'b"])).toBe("(id='a\\'b')")
   })
 })
 

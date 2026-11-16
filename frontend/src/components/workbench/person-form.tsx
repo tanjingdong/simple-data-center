@@ -12,7 +12,6 @@ import {
   FormMessage
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -22,14 +21,23 @@ import {
 } from '@/components/ui/select'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { type TagPoolEntry } from '@/lib/person-tags'
-import { errorToast, successToast } from '@/lib/toast'
 import {
+  latestEmploymentEventFor,
+  positionRows,
+  resolvePositionSlotAction
+} from '@/lib/position-rows'
+import { buildPositionIndex, type PositionSlots } from '@/lib/position-slots'
+import { errorToast, successToast } from '@/lib/toast'
+import { EMPLOYMENT_TYPE, type Event } from '@/schemas/event-schema'
+import {
+  DEFAULT_TRUST_LEVEL,
   Person,
   PersonFormFields,
   personFormSchema,
   politicalStatusOptions,
   trustLevelOptions
 } from '@/schemas/person-schema'
+import { employmentEventsQueryOptions } from '@/services/api-events'
 import {
   PersonWithOrg,
   createPerson,
@@ -54,9 +62,15 @@ import {
   type UseFormReturn
 } from 'react-hook-form'
 import DuplicatePersonHint from './duplicate-person-hint'
+import EventFormDialog from './event-form-dialog'
 import MergeDialog from './merge-dialog'
-import OrgPicker from './org-picker'
 import TagSuggestRow from './tag-suggest-row'
+
+// 派生缺省值:该人没有任职事件时回落空位次,「当前任职」六行按空位处理(显示「+」)
+const EMPTY_POSITIONS: PositionSlots = {
+  units: ['', '', ''],
+  titles: ['', '', '']
+}
 
 // 标签字段输入块:文本框唯一事实源 + 下方候选行(行为风格对齐本文件 trust_level 块)
 function TagFieldRow({
@@ -94,7 +108,7 @@ function TagFieldRow({
   )
 }
 
-// 人员新建/编辑共用表单;字段按「个人信息/联系信息/人脉信息/个人档案/经历信息」分组
+// 人员新建/编辑共用表单;字段按「个人信息/当前任职/联系信息/人脉信息/个人档案/经历信息」分组
 export default function PersonForm({
   person,
   onCancel,
@@ -110,6 +124,41 @@ export default function PersonForm({
 
   // 标签候选池(最近更新 10 人聚合);失败/加载中静默,由 TagSuggestRow 空池隐藏兜底
   const tagPoolQuery = useQuery(personTagPoolQueryOptions())
+
+  // 「当前任职」六行:口径与详情/概况完全一致(最新任职事件的并列位次)。
+  // 新建联系人尚无 person.id,不发查询,六行全部落空位。
+  const employmentEventsQuery = useQuery({
+    ...employmentEventsQueryOptions(),
+    enabled: Boolean(person)
+  })
+  const positions = useMemo<PositionSlots>(() => {
+    if (!person) return EMPTY_POSITIONS
+    return (
+      buildPositionIndex(employmentEventsQuery.data ?? []).get(person.id) ??
+      EMPTY_POSITIONS
+    )
+  }, [person, employmentEventsQuery.data])
+  // 编辑链向同一条事件:有值位的链接打开「该人最新任职事件」的编辑弹窗
+  const latestEmploymentEvent = useMemo(
+    () =>
+      person
+        ? latestEmploymentEventFor(employmentEventsQuery.data ?? [], person.id)
+        : undefined,
+    [person, employmentEventsQuery.data]
+  )
+  // 任职位次数据未就绪(首次加载中/加载失败)时,空位「+」禁用:
+  // 数据没回来就点会建出与现状不符的「最新」事件;新建联系人走「先保存」提示,不受此限。
+  const employmentQueryBlocked =
+    Boolean(person) &&
+    (employmentEventsQuery.isPending || employmentEventsQuery.isError)
+  const employmentBlockedHint = employmentEventsQuery.isError
+    ? '任职数据加载失败，暂时无法新增任职事件，请稍后重试'
+    : '任职数据加载中，暂时无法新增任职事件'
+  // 任职弹窗:create=空位新建一条任职事件(按模型成为最新);
+  // edit=编辑该人最新任职事件(所有有值位次指向同一条)
+  const [employmentDialog, setEmploymentDialog] = useState<
+    { mode: 'create' } | { mode: 'edit'; event: Event } | null
+  >(null)
 
   // schema 带 default('') 的字段使 zod 输入类型为可选,与 RHF 期望的字段类型不完全一致,
   // 故按输出类型(即 PersonFormFields)断言 resolver;同时显式声明转换值类型避免泛型别名未解析
@@ -133,9 +182,6 @@ export default function PersonForm({
           person_tags: person.person_tags,
           social_tags: person.social_tags,
           nickname: person.nickname,
-          current_org_id: person.current_org_id,
-          admin_position: person.admin_position,
-          tech_title: person.tech_title,
           legal_info: person.legal_info,
           graduate_school: person.graduate_school,
           degree: person.degree as PersonFormFields['degree'],
@@ -167,9 +213,6 @@ export default function PersonForm({
           person_tags: '',
           social_tags: '',
           nickname: '',
-          current_org_id: '',
-          admin_position: '',
-          tech_title: '',
           legal_info: '',
           graduate_school: '',
           degree: '',
@@ -184,7 +227,7 @@ export default function PersonForm({
           children_info: '',
           taboo: '',
           concern: '',
-          trust_level: 3
+          trust_level: DEFAULT_TRUST_LEVEL
         }
   })
 
@@ -257,6 +300,30 @@ export default function PersonForm({
     setMergeOtherLabel('')
   }
 
+  // 「当前任职」行点击:有值→编辑最新任职事件;空位→新建任职事件;
+  // 新建联系人(尚未落库,无 person.id)→ 只提示先保存,不打开弹窗。
+  function handlePositionRowClick(row: { label: string; value: string }) {
+    const action = resolvePositionSlotAction({
+      value: row.value,
+      hasPerson: Boolean(person)
+    })
+    if (action === 'unsaved') {
+      errorToast('请先保存联系人，再创建单位和职务')
+      return
+    }
+    if (action === 'create') {
+      // 数据未就绪时按钮本身已禁用;这里再兜一层,避免键盘/样式异常时建出重复事件
+      if (employmentQueryBlocked) return
+      setEmploymentDialog({ mode: 'create' })
+      return
+    }
+    if (!latestEmploymentEvent) {
+      errorToast('未找到该联系人的任职事件', row.label)
+      return
+    }
+    setEmploymentDialog({ mode: 'edit', event: latestEmploymentEvent })
+  }
+
   return (
     <Form {...form}>
       <form
@@ -285,7 +352,7 @@ export default function PersonForm({
           onMerge={openMerge}
         />
 
-        {/* 分组 1:个人信息(姓/名/昵称/性别/生日/民族/血型/生肖/籍贯/出生地/政治面貌/当前单位/行政职务/技术职称/法人信息) */}
+        {/* 分组 1:个人信息(姓/名/昵称/性别/生日/民族/血型/生肖/籍贯/出生地/政治面貌/法人信息);单位/职务改由事件记录 */}
         <Card>
           <CardHeader className='pb-2'>
             <CardTitle className='text-base'>个人信息</CardTitle>
@@ -318,21 +385,57 @@ export default function PersonForm({
               label='政治面貌'
               options={[...politicalStatusOptions]}
             />
-            <div className='space-y-1'>
-              <Label>当前单位</Label>
-              <OrgPicker
-                value={form.watch('current_org_id')}
-                onChange={(id) => form.setValue('current_org_id', id)}
-              />
-              {form.formState.errors.current_org_id && (
-                <p className='text-destructive text-xs'>
-                  {form.formState.errors.current_org_id.message}
-                </p>
-              )}
-            </div>
-            <InputField form={form} name='admin_position' label='行政职务' />
-            <InputField form={form} name='tech_title' label='技术职称' />
             <InputField form={form} name='legal_info' label='法人信息' />
+          </CardContent>
+        </Card>
+
+        {/* 分组 1.5:当前任职(六个预留栏位)。数据与详情/概况同源:最新任职事件的并列位次。
+            有值 → 打开该人「最新任职事件」的编辑弹窗(所有有值位次编辑链向同一条事件);
+            空位 → 新建一条「任职」事件(预填类型「任职」+ 本人 token),按模型它将成为最新;
+            新建联系人尚未落库(无 person.id)时只提示先保存,不打开弹窗。 */}
+        <Card>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-base'>当前任职</CardTitle>
+          </CardHeader>
+          <CardContent className='flex flex-col'>
+            {positionRows(positions).map((row) => (
+              <div
+                key={row.label}
+                className='flex min-w-0 items-center gap-2 py-1 text-sm'>
+                <span className='text-muted-foreground w-20 shrink-0'>
+                  {row.label}
+                </span>
+                {row.value !== '' ? (
+                  <button
+                    type='button'
+                    className='text-primary max-w-full truncate text-left underline-offset-4 hover:underline'
+                    title={`编辑最新任职事件：${row.value}`}
+                    onClick={() => handlePositionRowClick(row)}>
+                    {row.value}
+                  </button>
+                ) : (
+                  <button
+                    type='button'
+                    aria-label={`新增${row.label}`}
+                    title={
+                      employmentQueryBlocked ? employmentBlockedHint : undefined
+                    }
+                    disabled={employmentQueryBlocked}
+                    className='border-input text-muted-foreground hover:bg-muted/60 inline-flex size-6 shrink-0 items-center justify-center rounded-md border text-sm leading-none disabled:cursor-not-allowed disabled:opacity-50'
+                    onClick={() => handlePositionRowClick(row)}>
+                    +
+                  </button>
+                )}
+              </div>
+            ))}
+            <p className='text-muted-foreground mt-2 text-xs'>
+              新建任职事件会成为最新一条，并替换上方六项；行序即位次，请把要保留的岗位一并写全
+            </p>
+            {employmentQueryBlocked && (
+              <p className='text-muted-foreground text-xs'>
+                {employmentBlockedHint}
+              </p>
+            )}
           </CardContent>
         </Card>
 
@@ -443,6 +546,24 @@ export default function PersonForm({
         onMerged={(survivorId) => {
           closeMerge()
           onMerged?.(survivorId)
+        }}
+      />
+      {/* 「当前任职」的任职事件弹窗:create=新建(预填类型「任职」+ 本人 token);
+          edit=编辑最新任职事件(编辑模式由 EventFormDialog 忽略 prefill/prefillType) */}
+      <EventFormDialog
+        open={employmentDialog !== null}
+        event={
+          employmentDialog?.mode === 'edit' ? employmentDialog.event : undefined
+        }
+        prefill={
+          person
+            ? { kind: 'p', id: person.id, label: currentNameLabel }
+            : undefined
+        }
+        prefillType={EMPLOYMENT_TYPE}
+        backdateGuardDate={latestEmploymentEvent?.happen_at}
+        onOpenChange={(open) => {
+          if (!open) setEmploymentDialog(null)
         }}
       />
     </Form>

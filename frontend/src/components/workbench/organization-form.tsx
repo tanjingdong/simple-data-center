@@ -21,6 +21,7 @@ import {
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { errorToast, successToast } from '@/lib/toast'
 import {
+  DEFAULT_IMPORTANCE_LEVEL,
   importanceLevelOptions,
   Organization,
   OrganizationFormFields,
@@ -73,7 +74,7 @@ export default function OrganizationForm({
       : {
           name: '',
           type: '',
-          importance_level: 3,
+          importance_level: DEFAULT_IMPORTANCE_LEVEL,
           phone: '',
           email: '',
           map: '',

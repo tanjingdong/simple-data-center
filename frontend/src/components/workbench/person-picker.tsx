@@ -84,11 +84,6 @@ export default function PersonPicker({
                           ({d.nickname})
                         </span>
                       )}
-                      {d.orgName && (
-                        <span className='text-muted-foreground ml-2 min-w-0 flex-1 truncate text-right text-xs'>
-                          {d.orgName}
-                        </span>
-                      )}
                     </CommandItem>
                   )
                 })}

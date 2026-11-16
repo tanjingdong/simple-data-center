@@ -1,13 +1,20 @@
 import { Button } from '@/components/ui/button'
+import { latestEmploymentEventFor } from '@/lib/position-rows'
 import { Event } from '@/schemas/event-schema'
 import {
   deleteEvent,
+  employmentEventsQueryOptions,
   eventsOfPersonQueryOptions
 } from '@/services/api-events'
 import { personDetailQueryOptions } from '@/services/api-persons'
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery
+} from '@tanstack/react-query'
 import { PlusIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import EventCard from './event-card'
 import EventFormDialog from './event-form-dialog'
 
@@ -23,7 +30,16 @@ export default function PersonEventsTab({
   }) => void
 }) {
   const { data: person } = useSuspenseQuery(personDetailQueryOptions(personId))
-  const { data: events } = useSuspenseQuery(eventsOfPersonQueryOptions(personId))
+  const { data: events } = useSuspenseQuery(
+    eventsOfPersonQueryOptions(personId)
+  )
+  // 通用「新增」弹窗的回溯守卫:该人最新任职事件日期(与概况/当前任职同源取法)。
+  // 非 suspense:时间线本身不依赖任职事件,缓存通常已由详情页/概况预热。
+  const { data: employmentEvents } = useQuery(employmentEventsQueryOptions())
+  const latestEmploymentEvent = useMemo(
+    () => latestEmploymentEventFor(employmentEvents ?? [], personId),
+    [employmentEvents, personId]
+  )
   const [open, setOpen] = useState(false)
   const [editingEvent, setEditingEvent] = useState<Event | null>(null)
   const queryClient = useQueryClient()
@@ -31,7 +47,12 @@ export default function PersonEventsTab({
   const deleteMutation = useMutation({
     mutationFn: deleteEvent,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['persons', personId, 'events'] })
+      // 按 ['persons'] 前缀一次失效:除本条人员事件时间线(['persons',id,'events'])外,
+      // 还覆盖概况/列表的单位职务并列位次与共事块共用的
+      // ['persons','employment-events'],以及检索召回(['persons','event-mentions',...])
+      // 等派生查询。它们各自带 30s staleTime,逐个列举易漏,前缀失效与
+      // EventFormDialog 保存后、person-network-tab 删除后保持一致。
+      queryClient.invalidateQueries({ queryKey: ['persons'] })
     }
   })
 
@@ -70,6 +91,7 @@ export default function PersonEventsTab({
         open={open || editingEvent !== null}
         prefill={{ kind: 'p', id: personId, label: personLabel }}
         event={editingEvent ?? undefined}
+        backdateGuardDate={latestEmploymentEvent?.happen_at}
         onOpenChange={(next) => {
           setOpen(next)
           if (!next) setEditingEvent(null)

@@ -1,6 +1,9 @@
+import { parseTokens } from '@/lib/event-tokens'
 import { escapeFilterValue } from '@/lib/pb-filter'
 import { buildTagPool, type TagRecord } from '@/lib/person-tags'
+import { eventResponseSchema } from '@/schemas/event-schema'
 import {
+  DEFAULT_TRUST_LEVEL,
   Person,
   PersonFormFields,
   personResponseSchema
@@ -8,10 +11,8 @@ import {
 import { queryOptions } from '@tanstack/react-query'
 import { pb } from './pocketbase'
 
-// 透传 expand 的人员类型:列表与详情查询均展开 current_org_id(Task 3 依赖)
-export type PersonWithOrg = Person & {
-  expand?: { current_org_id?: { name: string } }
-}
+// 人员数据层类型:单位/职务已改为由「任职」事件派生(见 lib/position-slots.ts),不再透传 expand
+export type PersonWithOrg = Person
 
 // 人员列表过滤条件(高级过滤面板的状态)
 export interface PersonFilters {
@@ -60,9 +61,12 @@ export function buildPersonFilter(filters: PersonFilters): string {
   const q = filters.query.trim()
 
   if (q) {
-    // 姓名/昵称/单位/职务统一走聚合列 search_text,手机号单独分支;
-    // 查询词保持原词(数据侧已含姓名两形态,无分隔聚合宁多召回)。
-    parts.push(`search_text~'${q}' || mobile~'${q}'`)
+    // 姓名/昵称走聚合列 search_text,手机号单独分支;单位/职务已不再进聚合列,
+    // 按单位/职务搜人改走事件纪要召回(见下方 personsMentionedInEventsQueryOptions)。
+    // 查询词保持原词(数据侧已含姓名两形态,无分隔聚合宁多召回);
+    // 值必须转义:含单引号/反斜杠的查询词会拼坏 PB filter 表达式并让整页请求 400。
+    const escaped = escapeFilterValue(q)
+    parts.push(`search_text~'${escaped}' || mobile~'${escaped}'`)
   }
   if (filters.personTags.trim()) {
     parts.push(`person_tags~'${filters.personTags.trim()}'`)
@@ -81,6 +85,14 @@ export function buildPersonFilter(filters: PersonFilters): string {
   }
 
   return parts.length ? parts.map((p) => `(${p})`).join(' && ') : ''
+}
+
+// 按 id 集合回查人员:多 id 以 || 连接、整体加括号(便于与其它条件 && 组合);
+// 空数组返回空串,调用方据此跳过回查。
+export function buildPersonsByIdsFilter(ids: string[]): string {
+  if (ids.length === 0) return ''
+  const conds = ids.map((id) => `id='${escapeFilterValue(id)}'`)
+  return `(${conds.join(' || ')})`
 }
 
 // 转义实现统一放在 @/lib/pb-filter;此处再导出以保持既有导入路径(测试与其他调用方)。
@@ -173,24 +185,15 @@ export async function findDuplicatePersonCandidates(params: {
   const reversedName = last && first ? `${first} ${last}` : ''
   const mobile = params.mobile.trim()
 
-  const items = await pb.collection('persons').getFullList({
-    filter,
-    expand: 'current_org_id'
-  })
+  const items = await pb.collection('persons').getFullList({ filter })
   return items
-    .map(
-      (item) =>
-        ({
-          ...personResponseSchema.parse(item),
-          expand: item.expand as PersonWithOrg['expand']
-        }) as PersonWithOrg
-    )
+    .map((item) => personResponseSchema.parse(item) as PersonWithOrg)
     .filter((p) =>
       matchesDuplicatePerson(p, { fullName, reversedName, mobile })
     )
 }
 
-// 疑似重复联系人查询(编辑页警示用);expand 单位用于展示区分信息。
+// 疑似重复联系人查询(编辑页警示用);候选展示不再带单位(单位已改为事件派生)。
 export function duplicatePersonCandidatesQueryOptions(params: {
   lastName: string
   firstName: string
@@ -216,33 +219,106 @@ export function personsQueryOptions(
     queryFn: async () => {
       const result = await pb.collection('persons').getList(1, 50, {
         filter: buildPersonListFilter(filters, viewMode),
-        sort: viewMode === 'recent' ? '-updated' : undefined,
-        expand: 'current_org_id'
+        sort: viewMode === 'recent' ? '-updated' : undefined
       })
       return result.items.map(
-        (item) =>
-          ({
-            ...personResponseSchema.parse(item),
-            expand: item.expand as PersonWithOrg['expand']
-          }) as PersonWithOrg
+        (item) => personResponseSchema.parse(item) as PersonWithOrg
       )
     },
     staleTime: 30 * 1000
   })
 }
 
-// 详情查询(展开当前任职单位)
+// ---- 检索跨表合并:events 纪要召回 → 按 id 回查 persons ----
+// persons.search_text 不再聚合单位/职务,按单位/职务搜人改走事件纪要:
+// 先查 summary 命中的事件 → 取其中提及的人物 token id → 按 id 回查 persons,
+// 最后与「persons 直查」结果合并(见 lib/person-search-merge.ts)。
+
+// 事件纪要关键词过滤(summary 承载内容与参与方 token,同 person_tags~ 机制)
+export function buildEventSummaryFilter(query: string): string {
+  return `summary~'${escapeFilterValue(query.trim())}'`
+}
+
+// 从纪要里提取人物 id:只认 p token(组织 id 不能拿去回查 persons),跨纪要去重保序
+function personIdsInSummaries(summaries: string[]): string[] {
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const summary of summaries) {
+    for (const token of parseTokens(summary)) {
+      if (token.kind !== 'p' || seen.has(token.id)) continue
+      seen.add(token.id)
+      ids.push(token.id)
+    }
+  }
+  return ids
+}
+
+// 纪要召回:summary 含关键词的事件 → 其中提及的人物 id;空关键词不查询(enabled)。
+// 召回只看关键词命中,不套 viewMode='recent' 的时间窗(口径说明见 personsByIdsQueryOptions)。
+export function personsMentionedInEventsQueryOptions(query: string) {
+  const keyword = query.trim()
+  return queryOptions({
+    queryKey: ['persons', 'event-mentions', keyword],
+    queryFn: async () => {
+      if (!keyword) return []
+      const items = await pb.collection('events').getFullList({
+        filter: buildEventSummaryFilter(keyword)
+      })
+      return personIdsInSummaries(
+        items.map((item) => eventResponseSchema.parse(item).summary)
+      )
+    },
+    enabled: keyword !== '',
+    staleTime: 30 * 1000
+  })
+}
+
+// 按 id 回查 filter:id 集合 && 其余筛选条件;检索词已由两路召回承担,不再进 filter
+function buildPersonsByIdsQueryFilter(
+  ids: string[],
+  filters: PersonFilters
+): string {
+  const idsFilter = buildPersonsByIdsFilter(ids)
+  if (!idsFilter) return ''
+  const rest = buildPersonFilter({ ...filters, query: '' })
+  return rest ? `${idsFilter} && ${rest}` : idsFilter
+}
+
+// 按 id 回查人员(全量取回)
+//
+// 注意筛选口径:这里套的是 buildPersonFilter(内容筛选:tags/trust/籍贯/学校),
+// 不是 buildPersonListFilter,也不套 viewMode='recent' 的 30 天 updated 窗口。
+// 也就是说「最近更新」时间窗只作用于 persons 直查一路;纪要召回一路只看关键词命中,
+// 语义是「关键词命中优先于最近更新窗口」——默认视图下经纪要召回的人即使超过 30 天
+// 未更新也会出现在合并结果里,这是有意的取舍,不要按「两路窗口一致」去改。
+// ids 为空时不发请求(由 enabled 控制)。
+export function personsByIdsQueryOptions(
+  ids: string[],
+  filters: PersonFilters
+) {
+  const restFilters = { ...filters, query: '' }
+  const filter = buildPersonsByIdsQueryFilter(ids, filters)
+  return queryOptions({
+    queryKey: ['persons', 'by-ids', ids, restFilters],
+    queryFn: async () => {
+      if (!filter) return []
+      const items = await pb.collection('persons').getFullList({ filter })
+      return items.map(
+        (item) => personResponseSchema.parse(item) as PersonWithOrg
+      )
+    },
+    enabled: filter !== '',
+    staleTime: 30 * 1000
+  })
+}
+
+// 详情查询(单位/职务由 events 派生,不再展开关系字段)
 export function personDetailQueryOptions(id: string) {
   return queryOptions({
     queryKey: ['persons', 'detail', id],
     queryFn: async () => {
-      const record = await pb.collection('persons').getOne(id, {
-        expand: 'current_org_id'
-      })
-      return {
-        ...personResponseSchema.parse(record),
-        expand: record.expand as PersonWithOrg['expand']
-      } as PersonWithOrg
+      const record = await pb.collection('persons').getOne(id)
+      return personResponseSchema.parse(record) as PersonWithOrg
     }
   })
 }
@@ -250,6 +326,26 @@ export function personDetailQueryOptions(id: string) {
 export async function createPerson(data: PersonFormFields) {
   const record = await pb.collection('persons').create(data)
   return personResponseSchema.parse(record)
+}
+
+// 提及下拉「快速新建联系人」用最小创建:只提交姓/名两个必填字段 + 默认信任评级。
+// 刻意不套 personFormSchema / PersonFormFields——mention 里只需要一条可引用的记录,
+// 若在这里补齐全量表单默认值(空串等),会让 schema 以后新增字段时「快速新建」被意外带上默认值。
+// 但评级不能省:后端 persons 钩子对 trust_level 调 validateRating(要求 1-5),
+// 字段省略时后端读到 0 → 400「trust_level 必须为 1-5 的整数(当前值: 0)」,
+// 因此必须显式带上 DEFAULT_TRUST_LEVEL(与表单默认值同源,见 person-schema)。
+// label 由本地拼「姓+名」,与 buildPersonCandidateDisplay 口径一致(插入正文用的就是它)。
+export async function createPersonMinimal(input: {
+  last_name: string
+  first_name: string
+}): Promise<{ id: string; label: string }> {
+  const record = await pb.collection('persons').create({
+    last_name: input.last_name,
+    first_name: input.first_name,
+    trust_level: DEFAULT_TRUST_LEVEL
+  })
+  const person = personResponseSchema.parse(record)
+  return { id: person.id, label: `${person.last_name}${person.first_name}` }
 }
 
 export async function updatePerson(id: string, data: PersonFormFields) {

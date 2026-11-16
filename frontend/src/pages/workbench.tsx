@@ -7,6 +7,7 @@ import OrganizationForm from '@/components/workbench/organization-form'
 import PersonDetail from '@/components/workbench/person-detail'
 import PersonForm from '@/components/workbench/person-form'
 import ResultTable from '@/components/workbench/result-table'
+import { mergePersonResults } from '@/lib/person-search-merge'
 import { isDefaultSearch, type SearchScope } from '@/lib/selection'
 import { pbIdSchema } from '@/schemas/pb-schema'
 import {
@@ -19,6 +20,8 @@ import {
   emptyPersonFilters,
   personDetailQueryOptions,
   PersonFilters,
+  personsByIdsQueryOptions,
+  personsMentionedInEventsQueryOptions,
   personsQueryOptions,
   PersonViewMode
 } from '@/services/api-persons'
@@ -84,6 +87,23 @@ export default function WorkbenchPage() {
     organizationsQueryOptions({ ...applied.orgFilters, query: applied.query })
   )
 
+  // 检索跨表合并:persons.search_text 已不聚合单位/职务,关键词非空时再从事件纪要
+  // 召回人物(summary~关键词 → p token id → 按 id 回查),与直查结果合并成一张表。
+  // 两路都用 useQuery(非 suspense):首屏不等召回即可出直查结果。
+  const mentionedIdsQuery = useQuery(
+    personsMentionedInEventsQueryOptions(applied.query)
+  )
+  const matchedPersonsQuery = useQuery(
+    personsByIdsQueryOptions(
+      mentionedIdsQuery.data ?? [],
+      applied.personFilters
+    )
+  )
+  const persons = mergePersonResults(
+    personsQuery.data,
+    matchedPersonsQuery.data ?? []
+  )
+
   // 详情态说明区对象名(与详情组件共享查询缓存,无额外网络开销)
   const targetPerson = useQuery({
     ...personDetailQueryOptions(target?.type === 'persons' ? target.id : ''),
@@ -110,7 +130,7 @@ export default function WorkbenchPage() {
       ? targetName
         ? `【${targetName}】- 详情`
         : '加载中…'
-      : `共 ${personsQuery.data.length} 人 / ${orgsQuery.data.length} 个组织`
+      : `共 ${persons.length} 人 / ${orgsQuery.data.length} 个组织`
 
   // 默认检索判断(空条件 = 未检索):空态文案区分。viewMode 不再参与——
   // 默认视图改为「最近更新」后,进入即空列表仍提示"暂无联系人"
@@ -269,7 +289,7 @@ export default function WorkbenchPage() {
         )}
         <div className={detailOrForm ? 'hidden flex-1' : 'min-h-0 flex-1'}>
           <ResultTable
-            persons={personsQuery.data}
+            persons={persons}
             orgs={orgsQuery.data}
             scope={scope}
             viewMode={viewMode}

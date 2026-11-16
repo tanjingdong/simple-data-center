@@ -2,19 +2,12 @@ import { SUMMARY_MIN_TOKEN_RE } from '@/lib/event-tokens'
 import { z } from 'zod/v4'
 import { pbIdSchema } from './pb-schema'
 
-// 人事履历事件类型:任职/离职两型承载全部任职数据(挂职/兼职等以 任职+纪要 表达)
-export const employmentEventTypes = ['任职', '离职'] as const
+// 约定类型(代码常量):单位/职务由「任职」事件承载,一条事件的每一行是一组并列位次
+export const EMPLOYMENT_TYPE = '任职'
 
-// 事件类型开放值(预置常用项,允许自定义)
-export const eventTypePresets = [
-  '电话',
-  '面谈',
-  '升职',
-  '处分',
-  '会议',
-  '签约',
-  ...employmentEventTypes
-] as const
+// 事件表单类型字段的 datalist 提示(类型仍开放,允许自定义)。
+// 提示项与派生口径一致:只有「任职」参与单位/职务派生,提示出别的类型会写出无人读取的数据。
+export const eventTypeSuggestions: readonly string[] = [EMPLOYMENT_TYPE]
 
 // 事件 schema:summary 带参与方 token([[p:id|名]]/[[o:id|名]]),必须含 ≥1 token(与服务端 pattern 对齐)
 export const eventSchema = z.object({

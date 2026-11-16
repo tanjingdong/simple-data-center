@@ -1,5 +1,6 @@
 import { escapeFilterValue } from '@/lib/pb-filter'
 import {
+  DEFAULT_IMPORTANCE_LEVEL,
   Organization,
   OrganizationFormFields,
   organizationResponseSchema
@@ -113,6 +114,21 @@ export function organizationDetailQueryOptions(id: string) {
 export async function createOrganization(data: OrganizationFormFields) {
   const record = await pb.collection('organizations').create(data)
   return organizationResponseSchema.parse(record)
+}
+
+// 提及下拉「快速新建组织」用最小创建:只提交 name + 默认资源评级。
+// 与 createPersonMinimal 同理,不套 organizationFormSchema(不夹带全量表单默认值);
+// 但 importance_level 不能省:后端 organizations 钩子对 importance_level 调
+// validateRating(要求 1-5),省略时后端读到 0 → 400,故显式带 DEFAULT_IMPORTANCE_LEVEL。
+export async function createOrganizationMinimal(input: {
+  name: string
+}): Promise<{ id: string; label: string }> {
+  const record = await pb.collection('organizations').create({
+    name: input.name,
+    importance_level: DEFAULT_IMPORTANCE_LEVEL
+  })
+  const org = organizationResponseSchema.parse(record)
+  return { id: org.id, label: org.name }
 }
 
 export async function updateOrganization(

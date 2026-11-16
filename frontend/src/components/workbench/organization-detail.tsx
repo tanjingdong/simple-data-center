@@ -18,8 +18,9 @@ import OrganizationOverview from './organization-overview'
 import OrganizationPeopleTab from './organization-people-tab'
 import { SimpleTabs } from './simple-tabs'
 
-// 组织详情:概况/相关人员/事件 三个 Tab(相关人员=任职/离职事件);编辑进入 OrganizationForm;
-// 删除确认后:引用事件保留、人员 current_org_id 由后端钩子置空,完成后回调 onDeleted 清空选中
+// 组织详情:概况/相关人员/事件 三个 Tab(相关人员=全部提及该组织且含人物 token 的事件);编辑进入 OrganizationForm;
+// 删除确认后:引用该组织的事件整条保留(事件里的组织 token 仍指向已删组织,参与方显示为已删除),
+// 完成后回调 onDeleted 清空选中。人员单位/职务由事件派生,删除组织不会回写人员记录。
 export default function OrganizationDetail({
   orgId,
   onDeleted,
@@ -85,7 +86,7 @@ export default function OrganizationDetail({
             onClick={() => {
               if (
                 confirm(
-                  `确定删除「${organization.name}」?引用该组织的事件将保留(参与方显示为已删除),人员的当前单位将自动置空。此操作不可撤销。`
+                  `确定删除「${organization.name}」?引用该组织的事件将保留(参与方显示为已删除)。此操作不可撤销。`
                 )
               ) {
                 deleteMutation.mutate(organization.id)

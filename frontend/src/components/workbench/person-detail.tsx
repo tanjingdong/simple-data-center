@@ -5,11 +5,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { latestEmploymentEventFor } from '@/lib/position-rows'
+import { buildPositionIndex, type PositionSlots } from '@/lib/position-slots'
 import { errorToast, successToast } from '@/lib/toast'
 import { buildVCard } from '@/lib/vcard'
+import { employmentEventsQueryOptions } from '@/services/api-events'
 import { deletePerson, personDetailQueryOptions } from '@/services/api-persons'
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery
 } from '@tanstack/react-query'
@@ -18,22 +22,35 @@ import {
   PencilIcon,
   PlusIcon,
   QrCodeIcon,
-  Trash2Icon,
-  UserPlusIcon
+  Trash2Icon
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import EventFormDialog from './event-form-dialog'
 import ExperiencePanel from './experience-panel'
 import PersonEventsTab from './person-events-tab'
 import PersonForm from './person-form'
+import PersonNetworkTab from './person-network-tab'
 import PersonOverview from './person-overview'
 import PersonQrDialog from './person-qr-dialog'
-import PersonRelationsTab from './person-relations-tab'
-import RelationFormDialog from './relation-form-dialog'
 import { SimpleTabs } from './simple-tabs'
 
-// 人员详情:概况/关系/事件 三个 Tab(任职履历事件化,任职/离职走事件);
-// 删除确认后级联移除联系人关系;事件保留(参与方显示"已删除"),完成后回调 onDeleted 清空选中
+// 派生缺省值:该人没有任职事件时回落空位次,概况六行按「空值占位」处理(显示「—」)
+const EMPTY_POSITIONS: PositionSlots = {
+  units: ['', '', ''],
+  titles: ['', '', '']
+}
+
+// 「编辑」下拉只保留两项;「新增任职」入口已删除(连带分隔线),
+// 并列位次的录入统一改到联系人编辑页的「当前任职」区块。
+export const EDIT_MENU_ITEMS = [
+  { key: 'edit-person', label: '编辑联系人' },
+  { key: 'add-event', label: '新增事件' }
+] as const
+
+// 人员详情:概况/关系/事件 三个 Tab(任职履历事件化,单位与职务全部由「任职」事件派生)。
+// 概况的单位1-3/职务1-3 只读、空值占位(缺值显示「—」),录入入口在联系人编辑页。
+// 关系不再是独立集合,「关系」页签展示按对方聚合的事件人脉;
+// 删除人员只删人员档,事件保留(参与方显示"已删除"),完成后回调 onDeleted 清空选中
 export default function PersonDetail({
   personId,
   onDeleted,
@@ -47,10 +64,23 @@ export default function PersonDetail({
   }) => void
 }) {
   const { data: person } = useSuspenseQuery(personDetailQueryOptions(personId))
+  // 单位/职务的并列位次由「任职」事件派生:与列表/导出同源(employmentEventsQueryOptions),
+  // 概况六行与二维码展示同一口径;queryKey 挂在 ['persons'] 前缀下,事件变更即刷新
+  const employmentEvents = useQuery(employmentEventsQueryOptions())
+  const positionIndex = useMemo(
+    () => buildPositionIndex(employmentEvents.data ?? []),
+    [employmentEvents.data]
+  )
+  const positions = positionIndex.get(person.id) ?? EMPTY_POSITIONS
+  // 通用「新增事件」弹窗的回溯守卫:取该人最新任职事件日期(与当前任职六行同源取法);
+  // 弹窗内再按 type === 任职 精确判定,非任职事件不弹确认。
+  const latestEmploymentEvent = useMemo(
+    () => latestEmploymentEventFor(employmentEvents.data ?? [], person.id),
+    [employmentEvents.data, person.id]
+  )
   const [editing, setEditing] = useState(false)
   const [showQr, setShowQr] = useState(false)
   const [eventOpen, setEventOpen] = useState(false)
-  const [relationOpen, setRelationOpen] = useState(false)
   // 当前页签由详情持有：「查看全部」需要从概况切到关系页签
   const [activeTab, setActiveTab] = useState('overview')
   const queryClient = useQueryClient()
@@ -82,10 +112,14 @@ export default function PersonDetail({
   }
 
   if (showQr) {
-    return <PersonQrDialog person={person} onClose={() => setShowQr(false)} />
+    return (
+      <PersonQrDialog
+        person={person}
+        positions={positions}
+        onClose={() => setShowQr(false)}
+      />
+    )
   }
-
-  const expandedOrgName = person.expand?.current_org_id?.name
 
   return (
     <div className='flex h-full flex-col gap-3 p-2'>
@@ -96,7 +130,8 @@ export default function PersonDetail({
           {person.first_name}
         </h1>
         <div className='flex items-center gap-2'>
-          {/* 编辑入口收敛为下拉:编辑联系人 / 新增关系 / 新增事件,减少头部并列按钮 */}
+          {/* 编辑入口收敛为下拉,只保留「编辑联系人」「新增事件」;
+            概况页保持只读,单位与职务(并列位次)的录入统一在联系人编辑页「当前任职」。 */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -108,15 +143,22 @@ export default function PersonDetail({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end'>
-              <DropdownMenuItem onSelect={() => setEditing(true)}>
-                <PencilIcon className='size-4' /> 编辑联系人
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setRelationOpen(true)}>
-                <UserPlusIcon className='size-4' /> 新增关系
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setEventOpen(true)}>
-                <PlusIcon className='size-4' /> 新增事件
-              </DropdownMenuItem>
+              {EDIT_MENU_ITEMS.map((item) => (
+                <DropdownMenuItem
+                  key={item.key}
+                  onSelect={() =>
+                    item.key === 'edit-person'
+                      ? setEditing(true)
+                      : setEventOpen(true)
+                  }>
+                  {item.key === 'edit-person' ? (
+                    <PencilIcon className='size-4' />
+                  ) : (
+                    <PlusIcon className='size-4' />
+                  )}
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
           <Button
@@ -138,7 +180,7 @@ export default function PersonDetail({
             onClick={() => {
               if (
                 confirm(
-                  `确定删除「${person.last_name}${person.first_name}」?该人员的联系人关系将级联删除;引用该人员的事件将保留(参与方显示为已删除)。此操作不可撤销。`
+                  `确定删除「${person.last_name}${person.first_name}」?该人员的联系人关系事件将保留(对方显示为已删除);此操作不可撤销。`
                 )
               ) {
                 deleteMutation.mutate(person.id)
@@ -152,7 +194,7 @@ export default function PersonDetail({
       <SimpleTabs
         tabs={[
           { value: 'overview', label: '概况' },
-          { value: 'relations', label: '关系' },
+          { value: 'network', label: '关系' },
           { value: 'events', label: '事件' }
         ]}
         defaultValue='overview'
@@ -163,22 +205,22 @@ export default function PersonDetail({
             {active === 'overview' && (
               <div className='flex flex-col gap-4 lg:flex-row'>
                 <div className='min-w-0 flex-1'>
-                  <PersonOverview
-                    person={person}
-                    expandedOrgName={expandedOrgName}
-                  />
+                  <PersonOverview person={person} positions={positions} />
                 </div>
                 <aside className='w-full shrink-0 lg:w-[360px]'>
                   <ExperiencePanel
                     personId={personId}
                     onSelectTarget={onSelectTarget}
-                    onViewAllRelations={() => setActiveTab('relations')}
+                    onViewAllNetwork={() => setActiveTab('network')}
                   />
                 </aside>
               </div>
             )}
-            {active === 'relations' && (
-              <PersonRelationsTab personId={personId} />
+            {active === 'network' && (
+              <PersonNetworkTab
+                personId={personId}
+                onSelectTarget={onSelectTarget}
+              />
             )}
             {active === 'events' && (
               <PersonEventsTab
@@ -189,12 +231,6 @@ export default function PersonDetail({
           </>
         )}
       </SimpleTabs>
-      {/* 头部「编辑」下拉打开:编辑联系人 / 新增关系 / 新增事件 */}
-      <RelationFormDialog
-        open={relationOpen}
-        personId={personId}
-        onOpenChange={setRelationOpen}
-      />
       <EventFormDialog
         open={eventOpen}
         prefill={{
@@ -202,6 +238,7 @@ export default function PersonDetail({
           id: personId,
           label: `${person.last_name}${person.first_name}`
         }}
+        backdateGuardDate={latestEmploymentEvent?.happen_at}
         onOpenChange={setEventOpen}
       />
     </div>

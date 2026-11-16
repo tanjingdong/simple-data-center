@@ -7,33 +7,49 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { eventBackdateConfirm } from '@/lib/event-date'
+import {
+  initialEventFormValues,
+  shouldResetOnOpen,
+  type EventPrefill
+} from '@/lib/event-form-reset'
+import {
+  EMPLOYMENT_SUMMARY_TEMPLATE,
+  shouldShowSummaryTemplate
+} from '@/lib/event-summary-template'
 import { errorToast, successToast } from '@/lib/toast'
 import {
   Event,
   EventFormFields,
   eventFormSchema,
-  eventTypePresets
+  eventTypeSuggestions
 } from '@/schemas/event-schema'
 import { createEvent, updateEvent } from '@/services/api-events'
-import { formatToken, type ParticipantKind } from '@/lib/event-tokens'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import MentionEditor from './mention-editor'
 
 // 事件录入弹窗:日期 + 类型 + @提及纪要编辑器。
 // prefill:从人/组织详情页发起时预插一个 token(保便利);event:编辑模式预填。
+// prefillType:新增模式下预置 type(如联系人编辑页「当前任职」的新建任职事件),编辑模式忽略。
+// backdateGuardDate:新建模式的回溯日期守卫——所选日期早于该日期时 confirm,
+// 取消则不提交(用于「+」新建任职:回溯日期不会成为最新,概况不会变化)。
 // submit 只发 happen_at/type/summary(参与方靠 summary 内 token,反查用 summary~)。
 export default function EventFormDialog({
   open,
   onOpenChange,
   prefill,
+  prefillType,
+  backdateGuardDate,
   event
 }: {
   open: boolean
   onOpenChange(open: boolean): void
-  prefill?: { kind: ParticipantKind; id: string; label: string }
+  prefill?: EventPrefill
+  prefillType?: string
+  backdateGuardDate?: string
   event?: Event
 }) {
   const queryClient = useQueryClient()
@@ -43,19 +59,26 @@ export default function EventFormDialog({
     defaultValues: { happen_at: '', type: '', summary: '' }
   })
 
-  // 弹窗打开重置:编辑模式预填;新增模式若有 prefill 则在 summary 预插一个 token
+  // 打开边沿复位所需入参的最新值:每次渲染后同步进 ref,但不放进重置 effect 的依赖。
+  // 否则父级重渲染(内联 prefill/prefillType 对象重建、后台数据刷新)会触发
+  // form.reset,吞掉用户正在输入的日期与纪要。
+  const latestPropsRef = useRef({ prefill, prefillType, event })
   useEffect(() => {
-    if (open) {
-      const initialSummary =
-        event?.summary ??
-        (prefill ? formatToken(prefill.kind, prefill.id, prefill.label) : '')
-      form.reset({
-        happen_at: event?.happen_at ?? '',
-        type: event?.type ?? '',
-        summary: initialSummary
-      })
-    }
-  }, [open, form, event, prefill])
+    latestPropsRef.current = { prefill, prefillType, event }
+  })
+  // 上一轮的 open:把重置收敛为 false→true 的打开边沿,每次打开只初始化一次
+  const wasOpenRef = useRef(false)
+
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current
+    wasOpenRef.current = open
+    if (!shouldResetOnOpen(wasOpen, open)) return
+    // 打开时用当时最新的 prefill/prefillType/event 初始化
+    const latest = latestPropsRef.current
+    form.reset(
+      initialEventFormValues(latest.event, latest.prefill, latest.prefillType)
+    )
+  }, [open, form])
 
   const mutation = useMutation({
     mutationFn: (data: EventFormFields) =>
@@ -80,7 +103,18 @@ export default function EventFormDialog({
         </DialogHeader>
         <form
           className='flex flex-col gap-3'
-          onSubmit={form.handleSubmit((d) => mutation.mutate(d))}>
+          onSubmit={form.handleSubmit((d) => {
+            // 仅新建「任职」事件的回溯日期需要确认:编辑不改变「最新」的选取,
+            // 非任职类型(送礼/电话等)回溯也不影响概况的单位/职务六项。
+            const confirmMessage = eventBackdateConfirm({
+              isEditing: Boolean(event),
+              type: d.type,
+              date: d.happen_at,
+              latestDate: backdateGuardDate
+            })
+            if (confirmMessage && !confirm(confirmMessage)) return
+            mutation.mutate(d)
+          })}>
           <div className='space-y-1'>
             <Label>日期</Label>
             <Input type='date' {...form.register('happen_at')} />
@@ -93,12 +127,12 @@ export default function EventFormDialog({
           <div className='space-y-1'>
             <Label>类型</Label>
             <Input
-              list='event-type-presets'
-              placeholder='如:电话'
+              list='event-type-suggestions'
+              placeholder='如:任职'
               {...form.register('type')}
             />
-            <datalist id='event-type-presets'>
-              {eventTypePresets.map((type) => (
+            <datalist id='event-type-suggestions'>
+              {eventTypeSuggestions.map((type) => (
                 <option key={type} value={type} />
               ))}
             </datalist>
@@ -107,11 +141,19 @@ export default function EventFormDialog({
             <Label>纪要(用 @ 提及参与对象)</Label>
             <MentionEditor
               value={form.watch('summary')}
-              onChange={(v) => form.setValue('summary', v, { shouldValidate: true })}
+              onChange={(v) =>
+                form.setValue('summary', v, { shouldValidate: true })
+              }
             />
             {form.formState.errors.summary && (
               <p className='text-destructive text-xs'>
                 {form.formState.errors.summary.message}
+              </p>
+            )}
+            {/* 任职才提示多行岗位模板:其它类型的纪要里不骚扰 */}
+            {shouldShowSummaryTemplate(form.watch('type')) && (
+              <p className='text-muted-foreground text-xs'>
+                {EMPLOYMENT_SUMMARY_TEMPLATE}
               </p>
             )}
           </div>

@@ -3,20 +3,20 @@ import { eventsOfPersonQueryOptions } from '@/services/api-events'
 import { personDetailQueryOptions } from '@/services/api-persons'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import EventCard from './event-card'
-import PersonRelationsSummary from './person-relations-summary'
+import PersonNetworkSummary from './person-network-summary'
 
-// 经历信息 + 关系摘要 + 最近 10 个事件时间线(右栏,顺序即用户要求的阅读流)
+// 经历信息 + 人脉摘要 + 最近 10 个事件时间线(右栏,顺序即用户要求的阅读流)
 export default function ExperiencePanel({
   personId,
   onSelectTarget,
-  onViewAllRelations
+  onViewAllNetwork
 }: {
   personId: string
   onSelectTarget?: (target: {
     type: 'persons' | 'organizations'
     id: string
   }) => void
-  onViewAllRelations?: () => void
+  onViewAllNetwork?: () => void
 }) {
   const { data: person } = useSuspenseQuery(personDetailQueryOptions(personId))
   const { data: events } = useSuspenseQuery(
@@ -49,11 +49,11 @@ export default function ExperiencePanel({
         </CardContent>
       </Card>
 
-      {/* 关系摘要夹在经历信息与最近事件之间,点击条目仍跳转对方详情 */}
-      <PersonRelationsSummary
+      {/* 人脉摘要夹在经历信息与最近事件之间,点击条目仍跳转对方详情 */}
+      <PersonNetworkSummary
         personId={personId}
         onSelectTarget={onSelectTarget}
-        onViewAll={onViewAllRelations}
+        onViewAll={onViewAllNetwork}
       />
 
       <Card>

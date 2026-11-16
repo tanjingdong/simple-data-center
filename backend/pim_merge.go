@@ -56,9 +56,6 @@ var personMergeFieldSpecs = []fieldSpec{
 	{"political_status", ruleText},
 	{"person_tags", ruleTag},
 	{"social_tags", ruleTag},
-	{"current_org_id", rulePick},
-	{"admin_position", ruleText},
-	{"tech_title", ruleText},
 	{"legal_info", ruleText},
 	{"mobile", ruleText},
 	{"office_phone", ruleText},
@@ -223,18 +220,6 @@ func displayNumber(value int) string {
 	return strconv.Itoa(value)
 }
 
-// displayOrg 把 current_org_id 解析为组织名称;id 非空但查不到(已被删除)时给出提示串。
-func displayOrg(base core.App, id string) string {
-	if id == "" {
-		return ""
-	}
-	org, err := base.FindRecordById("organizations", id)
-	if err != nil {
-		return "（已删除）"
-	}
-	return org.GetString("name")
-}
-
 // mergedField 是一个字段的合并结果:value 为落库值,其余为预览展示值。
 type mergedField struct {
 	key           string
@@ -278,7 +263,7 @@ func mergeFieldSpecs(kind mergeKind) ([]fieldSpec, error) {
 
 // mergeRecord 按字段规则合成 A 侧表单值与 B 侧数据库记录,返回逐字段结果。
 // A 是正在编辑的请求值,B 是对方记录;B 集合缺少某字段时按空值处理(测试用小集合)。
-func mergeRecord(base core.App, kind mergeKind, aFields map[string]any, b *core.Record) ([]mergedField, error) {
+func mergeRecord(kind mergeKind, aFields map[string]any, b *core.Record) ([]mergedField, error) {
 	specs, err := mergeFieldSpecs(kind)
 	if err != nil {
 		return nil, err
@@ -286,13 +271,13 @@ func mergeRecord(base core.App, kind mergeKind, aFields map[string]any, b *core.
 
 	merged := make([]mergedField, 0, len(specs))
 	for _, spec := range specs {
-		merged = append(merged, mergeField(base, kind, spec, aFields, b))
+		merged = append(merged, mergeField(kind, spec, aFields, b))
 	}
 	return merged, nil
 }
 
 // mergeField 按单字段规则合成 A/B 值并生成预览展示串。
-func mergeField(base core.App, kind mergeKind, spec fieldSpec, aFields map[string]any, b *core.Record) mergedField {
+func mergeField(kind mergeKind, spec fieldSpec, aFields map[string]any, b *core.Record) mergedField {
 	if spec.rule == ruleNumber {
 		a := formInt(aFields, spec.name)
 		bValue := b.GetInt(spec.name)
@@ -316,17 +301,11 @@ func mergeField(base core.App, kind mergeKind, spec fieldSpec, aFields map[strin
 	if spec.name == "id_card" {
 		bValue = decryptIdCard(bValue)
 	}
-	display := func(value string) string {
-		if spec.name == "current_org_id" {
-			return displayOrg(base, value)
-		}
-		return displayField(spec.name, value)
-	}
 
 	field := mergedField{
 		key:      spec.name,
-		aDisplay: display(a),
-		bDisplay: display(bValue),
+		aDisplay: displayField(spec.name, a),
+		bDisplay: displayField(spec.name, bValue),
 	}
 	switch spec.rule {
 	case ruleText:
@@ -349,7 +328,7 @@ func mergeField(base core.App, kind mergeKind, spec fieldSpec, aFields map[strin
 	case int:
 		field.resultDisplay = displayNumber(value)
 	case string:
-		field.resultDisplay = display(value)
+		field.resultDisplay = displayField(spec.name, value)
 	}
 	field.rule = mergeRuleName(spec.rule, field.aDisplay, field.bDisplay)
 	return field
@@ -512,7 +491,7 @@ func (app *application) buildMergePreview(base core.App, req mergeRequest) (merg
 
 	survivor, loser := mergeSurvivor(editing, other)
 
-	merged, err := mergeRecord(base, req.Kind, req.Fields, other)
+	merged, err := mergeRecord(req.Kind, req.Fields, other)
 	if err != nil {
 		return mergePreview{}, err
 	}
@@ -540,9 +519,7 @@ func (app *application) buildMergePreview(base core.App, req mergeRequest) (merg
 }
 
 // commitMerge 在事务内预演合并并落库,返回保留者 id。
-// 顺序:事务内加载校验 → 定保留者/被删者 → 合成字段 → 改指引用 → 保存保留者 → 删除被删者。
-// 引用改写必须早于删除:relations 的 person_a/person_b 开启级联删除,
-// 删人员时若仍被引用会连带删掉关系行。
+// 顺序:事务内加载校验 → 定保留者/被删者 → 合成字段 → 改指事件 token → 保存保留者 → 删除被删者。
 func (app *application) commitMerge(base core.App, req mergeRequest) (string, error) {
 	survivorID := ""
 	err := base.RunInTransaction(func(tx core.App) error {
@@ -553,24 +530,17 @@ func (app *application) commitMerge(base core.App, req mergeRequest) (string, er
 
 		survivor, loser := mergeSurvivor(editing, other)
 
-		merged, err := mergeRecord(tx, req.Kind, req.Fields, other)
+		merged, err := mergeRecord(req.Kind, req.Fields, other)
 		if err != nil {
 			return err
 		}
 
 		switch req.Kind {
 		case mergeKindPersons:
-			if err := rewriteRelations(tx, survivor.Id, loser.Id); err != nil {
-				return err
-			}
 			if err := rewriteEventTokens(tx, "p", loser.Id, survivor.Id); err != nil {
 				return err
 			}
 		case mergeKindOrganizations:
-			// 逐条 Save 触发 persons 钩子重算 search_text(单位名可能变化)
-			if err := repointPersons(tx, survivor.Id, loser.Id); err != nil {
-				return err
-			}
 			if err := rewriteEventTokens(tx, "o", loser.Id, survivor.Id); err != nil {
 				return err
 			}
@@ -594,65 +564,6 @@ func (app *application) commitMerge(base core.App, req mergeRequest) (string, er
 	return survivorID, nil
 }
 
-// rewriteRelations 把被删者(loserID)的所有关系改指到保留者(survivorID):
-//   - 改指后成为自关系(对方就是保留者,或本来是被删者的自关系)的行直接删除;
-//   - 若 (保留者, 对方) 关系行已存在,把描述按「已存在行在前、被吸收行在后」
-//     拼接进已存在行,再删除被吸收行(唯一索引不允许出现第二条);
-//   - 其余行把 loserID 换成 survivorID 并规范化顺序。
-func rewriteRelations(base core.App, survivorID, loserID string) error {
-	rows, err := base.FindRecordsByFilter(
-		"relations", "person_a = {:id} || person_b = {:id}", "", 0, 0, dbx.Params{"id": loserID},
-	)
-	if err != nil {
-		return err
-	}
-
-	for _, row := range rows {
-		other := row.GetString("person_a")
-		if other == loserID {
-			other = row.GetString("person_b")
-		}
-
-		// 改指后自己连自己(含原本就是被删者自关系的脏行):直接删除
-		if other == survivorID || other == loserID {
-			if err := base.Delete(row); err != nil {
-				return err
-			}
-			continue
-		}
-
-		newA, newB := normalizeRelationPair(survivorID, other)
-		existing, err := base.FindFirstRecordByFilter(
-			"relations", "person_a = {:a} && person_b = {:b}", dbx.Params{"a": newA, "b": newB},
-		)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-
-		if existing != nil {
-			existing.Set("relation_description", mergeText(
-				existing.GetString("relation_description"),
-				row.GetString("relation_description"),
-			))
-			if err := base.Save(existing); err != nil {
-				return err
-			}
-			if err := base.Delete(row); err != nil {
-				return err
-			}
-			continue
-		}
-
-		row.Set("person_a", newA)
-		row.Set("person_b", newB)
-		if err := base.Save(row); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 // rewriteEventTokens 把事件摘要里的 [[kind:oldID|label]] 全部改指 newID,
 // 保留原 label 与每一次出现;摘要无变化时不写库(避免无谓刷新 updated)。
 func rewriteEventTokens(base core.App, kind, oldID, newID string) error {
@@ -672,26 +583,6 @@ func rewriteEventTokens(base core.App, kind, oldID, newID string) error {
 		}
 		event.Set("summary", rewritten)
 		if err := base.Save(event); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// repointPersons 把 current_org_id 指向被删组织的人员改为指向保留者。
-// 逐条 Save(而非批量 SQL)是为了触发 persons 钩子重算 search_text。
-func repointPersons(base core.App, survivorID, loserID string) error {
-	persons, err := base.FindRecordsByFilter(
-		"persons", "current_org_id = {:id}", "", 0, 0, dbx.Params{"id": loserID},
-	)
-	if err != nil {
-		return err
-	}
-
-	for _, person := range persons {
-		person.Set("current_org_id", survivorID)
-		if err := base.Save(person); err != nil {
 			return err
 		}
 	}

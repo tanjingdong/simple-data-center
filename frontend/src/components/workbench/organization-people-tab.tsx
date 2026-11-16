@@ -1,9 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { Event } from '@/schemas/event-schema'
-import {
-  deleteEvent,
-  orgEmploymentEventsQueryOptions
-} from '@/services/api-events'
+import { deleteEvent, orgPeopleEventsQueryOptions } from '@/services/api-events'
 import { organizationDetailQueryOptions } from '@/services/api-organizations'
 import {
   useMutation,
@@ -15,7 +12,9 @@ import { useState } from 'react'
 import EventCard from './event-card'
 import EventFormDialog from './event-form-dialog'
 
-// 组织相关人员:该组织的任职/离职事件列表(不含会议/电话等其它类型事件)。
+// 组织相关人员:全部提及该组织、且含人物 token 的事件(任职/会议/送礼等)。
+// 「相关人员」是人际往来视角,不按事件类型收窄——人事只剩「任职」一种后,
+// 按类型过滤会漏掉会议、送礼等同样发生在该组织内的人际事件。
 // 删除事件须连带失效:事件可能含人员 token,人员时间线与组织事件 Tab 都要刷新。
 export default function OrganizationPeopleTab({
   orgId,
@@ -28,9 +27,7 @@ export default function OrganizationPeopleTab({
   }) => void
 }) {
   const { data: org } = useSuspenseQuery(organizationDetailQueryOptions(orgId))
-  const { data: events } = useSuspenseQuery(
-    orgEmploymentEventsQueryOptions(orgId)
-  )
+  const { data: events } = useSuspenseQuery(orgPeopleEventsQueryOptions(orgId))
   const [open, setOpen] = useState(false)
   const [editingEvent, setEditingEvent] = useState<Event | null>(null)
   const queryClient = useQueryClient()
@@ -39,7 +36,9 @@ export default function OrganizationPeopleTab({
     mutationFn: deleteEvent,
     onSuccess: () => {
       // 本 Tab(people)+ 组织事件 Tab(events)同属 org 详情前缀;
-      // 事件含人员 token → 全体人员事件缓存一并失效
+      // 事件含人员 token → 全体人员缓存一并失效:除人员事件时间线外,
+      // 还覆盖 ['persons','employment-events'](概况/列表的单位职务并列位次与共事块同源),
+      // 否则派生值会留旧。
       queryClient.invalidateQueries({ queryKey: ['organizations', orgId] })
       queryClient.invalidateQueries({ queryKey: ['persons'] })
     }
@@ -70,7 +69,7 @@ export default function OrganizationPeopleTab({
         ))}
         {events.length === 0 && (
           <li className='text-muted-foreground py-4 text-center text-sm'>
-            暂无任职/离职记录
+            暂无相关人员记录
           </li>
         )}
       </ul>

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildVCard, buildVCardBytes, buildVCardFile, escapeVCardValue, isVCardOverLimit } from './vcard'
+import {
+  buildVCard,
+  buildVCardBytes,
+  buildVCardFile,
+  escapeVCardValue,
+  isVCardOverLimit
+} from './vcard'
 
 describe('escapeVCardValue', () => {
   it('转义反斜杠、分号、换行;逗号不转义', () => {
@@ -15,6 +21,7 @@ describe('escapeVCardValue', () => {
   })
 })
 
+import type { PositionSlots } from '@/lib/position-slots'
 import type { PersonWithOrg } from '@/services/api-persons'
 
 function makePerson(overrides: Record<string, unknown> = {}): PersonWithOrg {
@@ -30,9 +37,6 @@ function makePerson(overrides: Record<string, unknown> = {}): PersonWithOrg {
     person_tags: '核心圈,大学同学',
     social_tags: '',
     nickname: '小张',
-    current_org_id: 'org1',
-    admin_position: '副总经理',
-    tech_title: '高级工程师',
     mobile: '13812345678',
     office_phone: '01012345678',
     email: 'zhangwei@example.com',
@@ -44,9 +48,24 @@ function makePerson(overrides: Record<string, unknown> = {}): PersonWithOrg {
   } as unknown as PersonWithOrg
 }
 
+// 单位/职务改由「任职」事件的并列位次派生,名片只接收位次结果
+function makePositions(overrides: Partial<PositionSlots> = {}): PositionSlots {
+  return {
+    units: ['', '', ''],
+    titles: ['', '', ''],
+    ...overrides
+  }
+}
+
 describe('buildVCard', () => {
-  it('输出完整字段映射', () => {
-    const vcard = buildVCard(makePerson({ expand: { current_org_id: { name: 'XX集团' } } }))
+  it('输出完整字段映射(ORG/TITLE 来自并列位次)', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({
+        units: ['甲', '乙', '丙'],
+        titles: ['局长', '副局长', '']
+      })
+    )
     const lines = vcard.split('\r\n')
     expect(lines[0]).toBe('BEGIN:VCARD')
     expect(lines[1]).toBe('VERSION:3.0')
@@ -59,11 +78,134 @@ describe('buildVCard', () => {
     expect(lines[8]).toBe('EMAIL;TYPE=INTERNET:zhangwei@example.com')
     expect(lines[9]).toBe('BDAY:1985-06-15')
     expect(lines[10]).toBe('GENDER:M')
-    expect(lines[11]).toBe('ORG:XX集团')
-    expect(lines[12]).toBe('TITLE:副总经理,高级工程师')
+    expect(lines[11]).toBe('ORG:甲\\,乙\\,丙')
+    expect(lines[12]).toBe('TITLE:局长\\,副局长')
     expect(lines[13]).toBe('ADR;TYPE=WORK:;;北京市,朝阳区,xx路1号;;;;')
     expect(lines[14]).toBe('CATEGORIES:核心圈,大学同学')
     expect(lines[15]).toBe('END:VCARD')
+  })
+
+  // R8:多值只在单个属性值内用「转义逗号」\, 连接;
+  // 刻意不用 vCard 4.0 的多行 ORG/TITLE(用户明确要求避开这种格式)。
+  it('多个单位与多个职务:各拼成一条属性,值内用转义逗号连接', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({
+        units: ['甲', '乙', '丙'],
+        titles: ['局长', '副局长', '']
+      })
+    )
+    expect(vcard).toContain('\r\nORG:甲\\,乙\\,丙\r\n')
+    expect(vcard).toContain('\r\nTITLE:局长\\,副局长\r\n')
+    // 每条属性只出现一行(不是 4.0 的多行 ORG/TITLE)
+    expect(
+      vcard.split('\r\n').filter((l) => l.startsWith('ORG:'))
+    ).toHaveLength(1)
+    expect(
+      vcard.split('\r\n').filter((l) => l.startsWith('TITLE:'))
+    ).toHaveLength(1)
+    // 不得退化成裸逗号分隔(裸逗号在 3.0 里表达不了多值)
+    expect(vcard).not.toContain('ORG:甲,乙')
+  })
+
+  it('单个单位/单个职务不加分隔符', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({ units: ['某局', '', ''], titles: ['局长', '', ''] })
+    )
+    expect(vcard).toContain('\r\nORG:某局\r\n')
+    expect(vcard).toContain('\r\nTITLE:局长\r\n')
+    expect(vcard).not.toContain('ORG:某局\\,')
+    expect(vcard).not.toContain('TITLE:局长\\,')
+  })
+
+  it('空项跳过:只拼接非空位次', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({ units: ['甲', '', '丙'], titles: ['', '副局长', ''] })
+    )
+    expect(vcard).toContain('ORG:甲\\,丙')
+    expect(vcard).toContain('TITLE:副局长')
+  })
+
+  // 值内逗号:ORG/TITLE 已把 `\,` 用作多值分隔符,值内裸逗号会被客户端解析成额外的一项;
+  // 而转义值内逗号又与分隔符冲突(无法区分)。故半角/全角逗号统一规范化为顿号。
+  it('单值位次里的逗号规范化为顿号,不输出裸逗号', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({
+        units: ['甲,乙', '', ''],
+        titles: ['局长，副局长', '', '']
+      })
+    )
+    expect(vcard).toContain('\r\nORG:甲、乙\r\n')
+    expect(vcard).toContain('\r\nTITLE:局长、副局长\r\n')
+    // 裸逗号会破坏「一条属性 = 一组多值」的解析,必须消失
+    expect(vcard).not.toContain('甲,乙')
+    expect(vcard).not.toContain('局长，副局长')
+  })
+
+  it('规范化与多值拼接共存:值内逗号变顿号,位次之间仍是转义逗号', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({ units: ['甲,乙', '丙', ''], titles: ['', '', ''] })
+    )
+    expect(vcard).toContain('\r\nORG:甲、乙\\,丙\r\n')
+    expect(vcard).not.toContain('甲,乙')
+  })
+
+  it('规范化只作用于 ORG/TITLE:地址与标签里的逗号保持原样', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({ units: ['甲,乙', '', ''], titles: ['局长', '', ''] })
+    )
+    expect(vcard).toContain('ADR;TYPE=WORK:;;北京市,朝阳区,xx路1号;;;;')
+    expect(vcard).toContain('CATEGORIES:核心圈,大学同学')
+  })
+
+  it('位次全空时不输出 ORG/TITLE', () => {
+    const vcard = buildVCard(makePerson(), makePositions())
+    expect(vcard).not.toContain('ORG')
+    expect(vcard).not.toContain('TITLE')
+  })
+
+  // TITLE 现在来自事件纪要的自由文本,可能含分号/换行;不转义会拼出第二条属性、
+  // 甚至把 vCard 的行结构切断(与 ORG 同口径,必须 escapeVCardValue)。
+  it('TITLE 中的分号与换行被转义,不破坏 vCard 结构', () => {
+    const vcard = buildVCard(
+      makePerson(),
+      makePositions({
+        titles: ['副总经理;分管销售', '高级\n工程师', '']
+      })
+    )
+    // 分号 → \;  换行 → \n  多值分隔 → \,;未转义时这里会出现裸的 `;` 与真实换行
+    expect(vcard).toContain('TITLE:副总经理\\;分管销售\\,高级\\n工程师')
+    // TITLE 仍是一行属性:vCard 的行分隔只能是 CRLF
+    expect(
+      vcard.split('\r\n').filter((line) => line.startsWith('TITLE:'))
+    ).toHaveLength(1)
+    expect(vcard).not.toContain('副总经理;分管销售')
+  })
+
+  it('不传 positions 时不输出 ORG/TITLE', () => {
+    const vcard = buildVCard(makePerson())
+    expect(vcard).not.toContain('\r\nORG')
+    expect(vcard).not.toContain('\r\nTITLE')
+  })
+
+  it('只有单位或只有职务时只输出对应属性', () => {
+    const onlyOrg = buildVCard(
+      makePerson(),
+      makePositions({ units: ['某局', '', ''] })
+    )
+    expect(onlyOrg).toContain('ORG:某局')
+    expect(onlyOrg).not.toContain('TITLE')
+    const onlyTitle = buildVCard(
+      makePerson(),
+      makePositions({ titles: ['', '', '高级工程师'] })
+    )
+    expect(onlyTitle).not.toContain('ORG')
+    expect(onlyTitle).toContain('TITLE:高级工程师')
   })
 
   it('姓名双空返回空字符串', () => {
@@ -87,13 +229,6 @@ describe('buildVCard', () => {
     expect(buildVCard(makePerson({ gender: '' }))).not.toContain('GENDER')
   })
 
-  it('TITLE 只有职称时只输出职称,都空时跳过', () => {
-    const onlyTech = buildVCard(makePerson({ admin_position: '', tech_title: '高级工程师' }))
-    expect(onlyTech).toContain('TITLE:高级工程师')
-    const none = buildVCard(makePerson({ admin_position: '', tech_title: '' }))
-    expect(none).not.toContain('TITLE')
-  })
-
   it('标签合并:人脉 + 社会标签逗号连接', () => {
     const vcard = buildVCard(
       makePerson({ person_tags: '核心圈', social_tags: '医疗' })
@@ -110,8 +245,7 @@ describe('buildVCard', () => {
         email: '',
         birthday: '',
         office_address: '',
-        home_address: '',
-        expand: {}
+        home_address: ''
       })
     )
     expect(vcard).not.toContain('NICKNAME')
@@ -151,6 +285,20 @@ describe('buildVCardFile', () => {
     expect(file.split('\r\n').at(-1)).toBe('END:VCARD')
   })
 
+  it('传入位次索引时逐人补 ORG/TITLE', () => {
+    const file = buildVCardFile(
+      [makePerson()],
+      new Map([
+        [
+          'abc123',
+          makePositions({ units: ['某局', '', ''], titles: ['高工', '', ''] })
+        ]
+      ])
+    )
+    expect(file).toContain('ORG:某局')
+    expect(file).toContain('TITLE:高工')
+  })
+
   it('姓名双空的人员被跳过', () => {
     const file = buildVCardFile([
       makePerson(),
@@ -170,17 +318,29 @@ describe('buildVCardBytes / isVCardOverLimit', () => {
       email: '',
       birthday: '',
       gender: '',
-      admin_position: '',
-      tech_title: '',
       office_address: '',
       home_address: '',
       person_tags: '',
-      social_tags: '',
-      expand: {}
+      social_tags: ''
     })
     // 基础 ASCII 115 字节 + 「张伟」12 字节(N 行与 FN 行各 6 字节)
     // + 占位邮箱中文 7 字节(信息/缺失各 3)= 134 字节
     expect(buildVCardBytes(person)).toHaveLength(134)
+  })
+
+  // R18:二维码与导出的 vCard 必须一致——传入位次时 ORG/TITLE 不得丢失
+  it('传入位次时字节含 ORG/TITLE(与导出名片一致)', () => {
+    const text = new TextDecoder().decode(
+      buildVCardBytes(
+        makePerson(),
+        makePositions({
+          units: ['龙餐馆', '', ''],
+          titles: ['局长', '高级工程师', '']
+        })
+      )
+    )
+    expect(text).toContain('ORG:龙餐馆')
+    expect(text).toContain('TITLE:局长\\,高级工程师')
   })
 
   it('姓名双空时返回空字节数组', () => {
@@ -210,15 +370,16 @@ describe('buildVCardBytes / isVCardOverLimit', () => {
       email: '',
       birthday: '',
       gender: '',
-      admin_position: '',
-      tech_title: '',
       office_address: '',
       home_address: '',
       person_tags: '',
-      social_tags: '',
-      expand: {}
+      social_tags: ''
     })
-    for (let i = 1; new TextEncoder().encode(buildVCard(person)).length < 2953; i++) {
+    for (
+      let i = 1;
+      new TextEncoder().encode(buildVCard(person)).length < 2953;
+      i++
+    ) {
       person = { ...person, person_tags: 'a'.repeat(i) }
     }
     expect(buildVCardBytes(person)).toHaveLength(2953)

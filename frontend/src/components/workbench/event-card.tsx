@@ -56,7 +56,7 @@ export default function EventCard({
         <div className='flex items-center gap-2'>
           <EventTypeBadge type={event.type ?? ''} />
         </div>
-        <p className='text-sm leading-relaxed'>
+        <p className='text-sm leading-relaxed whitespace-pre-line'>
           {parts.map((part, i) =>
             part.kind === 'text' ? (
               <span key={i}>{part.text}</span>

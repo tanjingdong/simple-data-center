@@ -9,7 +9,6 @@ export enum Collections {
   Users = 'users',
   Persons = 'persons',
   Organizations = 'organizations',
-  Relations = 'relations',
   Events = 'events',
   ToolsSettings = 'tools_settings',
   HealthEvents = 'health_events',
@@ -53,9 +52,6 @@ export type PersonsRecord = {
   person_tags?: string
   social_tags?: string
   nickname?: string
-  current_org_id?: RecordIdString
-  admin_position?: string
-  tech_title?: string
   legal_info?: string
   graduate_school?: string
   degree?: '' | '专科' | '本科' | '硕士' | '博士'
@@ -83,13 +79,6 @@ export type OrganizationsRecord = {
   map?: string
   address?: string
   notes?: string
-}
-
-// —— relations ——
-export type RelationsRecord = {
-  person_a: RecordIdString
-  person_b: RecordIdString
-  relation_description: string
 }
 
 // —— events ——
@@ -165,8 +154,6 @@ export type PersonsResponse<Texpand = unknown> = Required<PersonsRecord> &
   BaseSystemFields<Texpand>
 export type OrganizationsResponse<Texpand = unknown> =
   Required<OrganizationsRecord> & BaseSystemFields<Texpand>
-export type RelationsResponse<Texpand = unknown> = Required<RelationsRecord> &
-  BaseSystemFields<Texpand>
 export type EventsResponse<Texpand = unknown> = Required<EventsRecord> &
   BaseSystemFields<Texpand>
 export type HealthEventsResponse<Texpand = unknown> =
@@ -184,7 +171,6 @@ export type CollectionRecords = {
   filestore_files: FilestoreFilesRecord
   persons: PersonsRecord
   organizations: OrganizationsRecord
-  relations: RelationsRecord
   events: EventsRecord
   tools_settings: ToolsSettingsRecord
   users: UsersRecord
@@ -196,7 +182,6 @@ export type CollectionResponses = {
   filestore_files: FilestoreFilesResponse
   persons: PersonsResponse
   organizations: OrganizationsResponse
-  relations: RelationsResponse
   events: EventsResponse
   tools_settings: ToolsSettingsResponse
   users: UsersResponse
@@ -208,7 +193,6 @@ export type TypedPocketBase = PocketBase & {
   collection(idOrName: 'filestore_files'): RecordService<FilestoreFilesResponse>
   collection(idOrName: 'persons'): RecordService<PersonsResponse>
   collection(idOrName: 'organizations'): RecordService<OrganizationsResponse>
-  collection(idOrName: 'relations'): RecordService<RelationsResponse>
   collection(idOrName: 'events'): RecordService<EventsResponse>
   collection(idOrName: 'tools_settings'): RecordService<ToolsSettingsResponse>
   collection(idOrName: 'users'): RecordService<UsersResponse>

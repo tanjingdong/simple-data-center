@@ -78,20 +78,6 @@ func TestDecryptIdCard_ShortBase64KeepsRaw(t *testing.T) {
 	}
 }
 
-func TestNormalizeRelationPair_AlreadyCanonical(t *testing.T) {
-	a, b := normalizeRelationPair("aaa111", "bbb222")
-	if a != "aaa111" || b != "bbb222" {
-		t.Errorf("已规范序不应交换,得到 %s / %s", a, b)
-	}
-}
-
-func TestNormalizeRelationPair_Swaps(t *testing.T) {
-	a, b := normalizeRelationPair("bbb222", "aaa111")
-	if a != "aaa111" || b != "bbb222" {
-		t.Errorf("应交换为规范序,得到 %s / %s", a, b)
-	}
-}
-
 func TestValidateRating_Valid(t *testing.T) {
 	for _, v := range []int{1, 2, 3, 4, 5} {
 		if err := validateRating(v, "trust_level"); err != nil {
@@ -108,33 +94,102 @@ func TestValidateRating_Invalid(t *testing.T) {
 	}
 }
 
-// personSearchText 构造人员聚合检索列:姓名两形态(姓+名 / 名 空格 姓)
-// + 昵称 + 单位名 + 职务,无分隔符直接拼接(宁多召回,接受跨字段交界误命中)。
-// 手机号不进聚合列(检索侧单独分支);历史任职不参与(只取当前单位)。
+// personSearchText 构造人员聚合检索列:姓名两形态(姓+名 / 名 空格 姓)+ 昵称,
+// 无分隔符直接拼接(宁多召回,接受跨字段交界误命中),字段留空即跳过。
+// 手机号不进聚合列(检索侧单独分支);单位与职务改由 events 承载,不再进聚合列。
 func TestPersonSearchText(t *testing.T) {
 	cases := []struct {
-		name          string
-		lastName      string
-		firstName     string
-		nickname      string
-		orgName       string
-		adminPosition string
-		techTitle     string
-		want          string
+		name      string
+		lastName  string
+		firstName string
+		nickname  string
+		want      string
 	}{
-		{
-			"全字段", "康", "勇", "老王", "南海航运", "局长", "高工",
-			"康勇勇 康老王南海航运局长高工",
-		},
-		{"仅姓名", "康", "勇", "", "", "", "", "康勇勇 康"},
-		{"空姓容忍", "", "勇", "", "", "", "", "勇勇 "},
+		{"姓名+昵称", "康", "勇", "老王", "康勇勇 康老王"},
+		{"仅姓名", "康", "勇", "", "康勇勇 康"},
+		{"空姓容忍", "", "勇", "", "勇勇 "},
 	}
 	for _, tt := range cases {
-		got := personSearchText(tt.lastName, tt.firstName, tt.nickname, tt.orgName, tt.adminPosition, tt.techTitle)
+		got := personSearchText(tt.lastName, tt.firstName, tt.nickname)
 		if got != tt.want {
-			t.Errorf("personSearchText(%q,%q,%q,%q,%q,%q) = %q, want %q",
-				tt.lastName, tt.firstName, tt.nickname, tt.orgName, tt.adminPosition, tt.techTitle, got, tt.want)
+			t.Errorf("personSearchText(%q,%q,%q) = %q, want %q",
+				tt.lastName, tt.firstName, tt.nickname, got, tt.want)
 		}
+	}
+}
+
+// TestPersonSearchTextIgnoresOrgAndTitle 单位与职务改为由 events 承载后,
+// 人员聚合检索列不得再写入 current_org_id 对应的单位名/admin_position/tech_title,
+// 否则事件变更无法反映到检索列。此刻数据库列仍在,钩子只是不再把它们写进 search_text。
+func TestPersonSearchTextIgnoresOrgAndTitle(t *testing.T) {
+	app := newTestPimApp(t)
+
+	org := saveTestOrganization(t, app, "南海航运")
+	person := saveTestPerson(t, app, "康", "勇", map[string]any{
+		"nickname":       "老王",
+		"current_org_id": org.Id,
+		"admin_position": "局长",
+		"tech_title":     "高工",
+	})
+
+	reloaded, err := app.pb.FindRecordById("persons", person.Id)
+	if err != nil {
+		t.Fatalf("重查人员失败: %v", err)
+	}
+	got := reloaded.GetString("search_text")
+	if want := personSearchText("康", "勇", "老王"); got != want {
+		t.Errorf("search_text 应只由姓名与昵称构成 %q,得到 %q", want, got)
+	}
+	for _, unwanted := range []string{"南海航运", "局长", "高工"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("search_text 不应包含单位/职务 %q,得到 %q", unwanted, got)
+		}
+	}
+}
+
+// TestMinimalCreateWithDefaultRatingPassesHooks 锁定「前端快速新建现在发的形状后端接受」。
+// 前端 createPersonMinimal / createOrganizationMinimal 只下发
+// {last_name, first_name, trust_level} 与 {name, importance_level},不给其余字段。
+// 评级一旦省略,validateRating 会把字段读作 0 并返回 400 —— 本用例按该形状真实保存,
+// 断言通过钩子且读回评级为 3。
+func TestMinimalCreateWithDefaultRatingPassesHooks(t *testing.T) {
+	app := newTestPimApp(t)
+
+	personCol, err := app.pb.FindCollectionByNameOrId("persons")
+	if err != nil {
+		t.Fatalf("查找 persons 集合失败: %v", err)
+	}
+	person := core.NewRecord(personCol)
+	person.Set("last_name", "张")
+	person.Set("first_name", "三")
+	person.Set("trust_level", 3)
+	if err := app.pb.Save(person); err != nil {
+		t.Fatalf("最小人员创建应通过钩子,得到错误: %v", err)
+	}
+	reloadedPerson, err := app.pb.FindRecordById("persons", person.Id)
+	if err != nil {
+		t.Fatalf("重查人员失败: %v", err)
+	}
+	if got := reloadedPerson.GetInt("trust_level"); got != 3 {
+		t.Errorf("人员评级应读回 3,得到 %d", got)
+	}
+
+	orgCol, err := app.pb.FindCollectionByNameOrId("organizations")
+	if err != nil {
+		t.Fatalf("查找 organizations 集合失败: %v", err)
+	}
+	org := core.NewRecord(orgCol)
+	org.Set("name", "甲公司")
+	org.Set("importance_level", 3)
+	if err := app.pb.Save(org); err != nil {
+		t.Fatalf("最小组织创建应通过钩子,得到错误: %v", err)
+	}
+	reloadedOrg, err := app.pb.FindRecordById("organizations", org.Id)
+	if err != nil {
+		t.Fatalf("重查组织失败: %v", err)
+	}
+	if got := reloadedOrg.GetInt("importance_level"); got != 3 {
+		t.Errorf("组织评级应读回 3,得到 %d", got)
 	}
 }
 
@@ -267,72 +322,9 @@ func TestSyncPersonSearchTextsContinuesAfterInvalidRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("重查合法行失败: %v", err)
 	}
-	want := personSearchText("好", "数据", "", "", "", "")
+	want := personSearchText("好", "数据", "")
 	if got := reloadedGood.GetString("search_text"); got != want {
 		t.Errorf("非法行之后的合法行应被回填为 %q,得到 %q(回填可能提前中止)", want, got)
-	}
-}
-
-// TestSyncOrganizationSearchTextsContinuesAndSuppressesCascade 组织回填要:
-//  1. 遇到存量非法 importance_level 行时继续处理后续行;
-//  2. 回填期间的保存不触发组织改名级联(否则会重写整张 persons 表、刷新 updated);
-//  3. 回填结束后级联恢复正常(flag 必须复位)。
-func TestSyncOrganizationSearchTextsContinuesAndSuppressesCascade(t *testing.T) {
-	app := newTestPimApp(t)
-
-	bad := saveTestOrganization(t, app, "坏组织")
-	good := saveTestOrganization(t, app, "好组织")
-	person := saveTestPerson(t, app, "张", "三", map[string]any{"current_org_id": good.Id})
-	before, err := app.pb.FindRecordById("persons", person.Id)
-	if err != nil {
-		t.Fatalf("重查人员失败: %v", err)
-	}
-	updatedBefore := before.GetDateTime("updated").Time()
-
-	// 坏行:评级越界且聚合列为空;好行:只清空聚合列
-	if _, err := app.pb.DB().NewQuery("UPDATE organizations SET importance_level = 0, search_text = '' WHERE id = {:id}").
-		Bind(dbx.Params{"id": bad.Id}).Execute(); err != nil {
-		t.Fatalf("构造非法组织行失败: %v", err)
-	}
-	clearSearchText(t, app, "organizations", good.Id)
-
-	app.syncOrganizationSearchTexts(app.pb)
-
-	reloadedBad, err := app.pb.FindRecordById("organizations", bad.Id)
-	if err != nil {
-		t.Fatalf("重查非法组织失败: %v", err)
-	}
-	if got := reloadedBad.GetString("search_text"); got != "" {
-		t.Errorf("非法组织保存应被钩子拒绝并保留空值,得到 %q", got)
-	}
-	reloadedGood, err := app.pb.FindRecordById("organizations", good.Id)
-	if err != nil {
-		t.Fatalf("重查合法组织失败: %v", err)
-	}
-	if got := reloadedGood.GetString("search_text"); got != "好组织" {
-		t.Errorf("非法行之后的合法组织应被回填为 %q,得到 %q(回填可能提前中止)", "好组织", got)
-	}
-
-	// 回填期间的组织保存不得级联重写人员表
-	personAfter, err := app.pb.FindRecordById("persons", person.Id)
-	if err != nil {
-		t.Fatalf("回填后重查人员失败: %v", err)
-	}
-	if updatedAfter := personAfter.GetDateTime("updated").Time(); !updatedAfter.Equal(updatedBefore) {
-		t.Errorf("回填期间不应级联保存人员:updated 从 %v 变为 %v", updatedBefore, updatedAfter)
-	}
-
-	// 回填结束后组织改名仍须级联重算人员聚合列(flag 已复位)
-	reloadedGood.Set("name", "好组织改名")
-	if err := app.pb.Save(reloadedGood); err != nil {
-		t.Fatalf("回填结束后改组织名失败: %v", err)
-	}
-	personFinal, err := app.pb.FindRecordById("persons", person.Id)
-	if err != nil {
-		t.Fatalf("改名后重查人员失败: %v", err)
-	}
-	if got := personFinal.GetString("search_text"); !strings.Contains(got, "好组织改名") {
-		t.Errorf("回填结束后组织改名应级联重算人员聚合列,得到 %q", got)
 	}
 }
 
@@ -360,54 +352,5 @@ func TestOrganizationSearchTextHook(t *testing.T) {
 	}
 	if got := org.GetString("search_text"); got != "乙公司" {
 		t.Fatalf("期望 乙公司,得到 %q", got)
-	}
-}
-
-// TestPersonSearchTextUsesSameTransaction 人员钩子必须用事件提供的 App 读写,
-// 才能读到同一事务里刚改的组织名(合并接口依赖这一点)。
-func TestPersonSearchTextUsesSameTransaction(t *testing.T) {
-	app := newTestPimApp(t)
-
-	orgCol, err := app.pb.FindCollectionByNameOrId("organizations")
-	if err != nil {
-		t.Fatalf("查找 organizations 集合失败: %v", err)
-	}
-	org := core.NewRecord(orgCol)
-	org.Set("name", "甲")
-	org.Set("importance_level", 3)
-	if err := app.pb.Save(org); err != nil {
-		t.Fatalf("保存组织失败: %v", err)
-	}
-
-	personCol, err := app.pb.FindCollectionByNameOrId("persons")
-	if err != nil {
-		t.Fatalf("查找 persons 集合失败: %v", err)
-	}
-	person := core.NewRecord(personCol)
-	person.Set("last_name", "张")
-	person.Set("first_name", "三")
-	person.Set("trust_level", 3)
-	person.Set("current_org_id", org.Id)
-	if err := app.pb.Save(person); err != nil {
-		t.Fatalf("保存人员失败: %v", err)
-	}
-
-	if err := app.pb.RunInTransaction(func(tx core.App) error {
-		org.Set("name", "乙")
-		if err := tx.Save(org); err != nil {
-			return err
-		}
-
-		person.Set("current_org_id", org.Id)
-		if err := tx.Save(person); err != nil {
-			return err
-		}
-
-		if !strings.Contains(person.GetString("search_text"), "乙") {
-			t.Fatalf("事务内应读到新组织名,得到 %q", person.GetString("search_text"))
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("事务执行失败: %v", err)
 	}
 }

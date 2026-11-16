@@ -1,6 +1,11 @@
 import { z } from 'zod/v4'
 import { pbIdSchema } from './pb-schema'
 
+// 默认信任评级:表单默认值与「快速新建」共用一个来源,避免多处各自写 3 而漂移。
+// 后端 persons 钩子的 validateRating 要求 1-5,省略该字段会被读作 0 并返回 400,
+// 因此凡是创建人员都必须显式带上一个合法值(含最小创建)。
+export const DEFAULT_TRUST_LEVEL = 3
+
 // 姓名必填,其余字段可空字符串;trust_level 必须 1-5
 export const personSchema = z.object({
   id: pbIdSchema,
@@ -18,9 +23,6 @@ export const personSchema = z.object({
   person_tags: z.string().default(''),
   social_tags: z.string().default(''),
   nickname: z.string().default(''),
-  current_org_id: z.string().default(''),
-  admin_position: z.string().default(''),
-  tech_title: z.string().default(''),
   legal_info: z.string().default(''),
   graduate_school: z.string().default(''),
   degree: z.enum(['', '专科', '本科', '硕士', '博士']).default(''),
@@ -40,7 +42,7 @@ export const personSchema = z.object({
     .int('信任评级必须为整数')
     .min(1, '信任评级必须为 1-5')
     .max(5, '信任评级必须为 1-5')
-    .default(3)
+    .default(DEFAULT_TRUST_LEVEL)
 })
 
 // 响应解析 schema:PocketBase 序列化格式 → UI 格式
@@ -66,9 +68,6 @@ export const personResponseSchema = z.object({
   person_tags: z.string().catch(''),
   social_tags: z.string().catch(''),
   nickname: z.string().catch(''),
-  current_org_id: z.string().catch(''),
-  admin_position: z.string().catch(''),
-  tech_title: z.string().catch(''),
   legal_info: z.string().catch(''),
   graduate_school: z.string().catch(''),
   degree: z.string().catch(''),

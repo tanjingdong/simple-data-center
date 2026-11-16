@@ -9,6 +9,7 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table'
+import { buildPositionIndex, type PositionSlots } from '@/lib/position-slots'
 import {
   buildDatasetKey,
   checkKey,
@@ -20,14 +21,19 @@ import {
 import { errorToast, successToast } from '@/lib/toast'
 import { downloadVCard } from '@/lib/vcard'
 import type { Organization } from '@/schemas/organization-schema'
+import { employmentEventsQueryOptions } from '@/services/api-events'
 import type { PersonWithOrg } from '@/services/api-persons'
+import { useQuery } from '@tanstack/react-query'
 import { DownloadIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { TrustStars } from './trust-stars'
 
-// 行政职务 + 技术职称合并(逗号连接,去空)
-function titlesOf(person: PersonWithOrg): string {
-  return [person.admin_position, person.tech_title].filter(Boolean).join(',')
+// 单位列(R4):优先显示第 1 位次的单位;没有单位则退回第 1 位次的职务;
+// 两者都空显示 '—'。列表是速览,完整并列位次见详情「概况」的六行。
+function positionText(positions?: PositionSlots): string {
+  const unit = positions?.units[0] ?? ''
+  const title = positions?.titles[0] ?? ''
+  return unit || title || '—'
 }
 
 // 人脉标签 + 社会标签合并(去重,保留顺序)
@@ -66,6 +72,13 @@ export default function ResultTable({
   emptyHint
 }: ResultTableProps) {
   const [checked, setChecked] = useState<Set<string>>(new Set())
+
+  // 单位/职务由「任职」事件派生的并列位次:一次取回全部任职事件建索引(列表展示与导出共用)
+  const employmentEvents = useQuery(employmentEventsQueryOptions())
+  const positionIndex = useMemo(
+    () => buildPositionIndex(employmentEvents.data ?? []),
+    [employmentEvents.data]
+  )
 
   // 勾选状态生命周期 = 当前数据集:条件/视图/范围任一变化即清空勾选
   const datasetKey = buildDatasetKey(viewMode, scope, applied)
@@ -113,7 +126,7 @@ export default function ResultTable({
     if (skippedOrgs > 0) {
       successToast(`已跳过 ${skippedOrgs} 个组织`, 'vCard 仅支持人员')
     }
-    downloadVCard(exported)
+    downloadVCard(exported, positionIndex)
   }
 
   const { persons: checkedPersons, organizations: checkedOrgs } =
@@ -186,9 +199,7 @@ export default function ResultTable({
                     )}
                   </TableCell>
                   <TableCell className='text-muted-foreground max-w-[160px] truncate'>
-                    {person.expand?.current_org_id?.name
-                      ? `${person.expand.current_org_id.name}${titlesOf(person) ? `(${titlesOf(person)})` : ''}`
-                      : titlesOf(person) || '—'}
+                    {positionText(positionIndex.get(person.id))}
                   </TableCell>
                   <TableCell className='max-w-[200px]'>
                     <div className='flex flex-wrap gap-1'>

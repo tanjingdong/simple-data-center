@@ -31,7 +31,14 @@ export default function OrganizationEventsTab({
   const deleteMutation = useMutation({
     mutationFn: deleteEvent,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['organizations', orgId, 'events'] })
+      // 组织侧按 ['organizations', orgId] 前缀失效(与 organization-people-tab 一致):
+      // 一次覆盖事件时间线(['organizations',orgId,'events'])与相关人员
+      // (['organizations',orgId,'people']),不必逐个列举键。
+      queryClient.invalidateQueries({ queryKey: ['organizations', orgId] })
+      // 事件含人员 token → 全体人员缓存一并失效:除人员事件时间线外,
+      // 还覆盖 ['persons','employment-events'](概况/列表的单位职务并列位次与共事块同源),
+      // 否则派生值会留旧。
+      queryClient.invalidateQueries({ queryKey: ['persons'] })
     }
   })
 

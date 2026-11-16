@@ -8,7 +8,7 @@ import { TriangleAlertIcon } from 'lucide-react'
 type PersonNameFields = { last_name: string; first_name: string }
 
 // 联系人编辑页的重复录入警示:仅命中时显示;
-// 行信息「姓名 (昵称) 单位 · 手机」,点击在新标签页打开对方详情,
+// 行信息「姓名 (昵称) · 手机」,点击在新标签页打开对方详情,
 // 编辑页与已填内容完全不动(不使用站内跳转,避免丢失未保存输入)。
 // 编辑模式且候选与当前表单同名时,行尾额外提供「合并信息」入口;
 // 新建模式不传 canMerge,因此不出现合并入口。
@@ -48,11 +48,6 @@ export default function DuplicatePersonHint({
                 {d.nickname && (
                   <span className='text-muted-foreground ml-1 shrink-0 text-xs'>
                     ({d.nickname})
-                  </span>
-                )}
-                {d.orgName && (
-                  <span className='text-muted-foreground ml-2 min-w-0 flex-1 truncate text-xs'>
-                    {d.orgName}
                   </span>
                 )}
                 {p.mobile && (
