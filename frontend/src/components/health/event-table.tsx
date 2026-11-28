@@ -1,8 +1,15 @@
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from '@/components/ui/table'
+import type { HealthEvent } from '@/schemas/health-event-schema'
 import { Link } from '@tanstack/react-router'
 import { PaperclipIcon, PencilIcon, TrashIcon } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { HealthEvent } from '@/schemas/health-event-schema'
 
 // 事件表格:时间/类型/科属/项目/结论/凭证 + 操作
 export default function EventTable({
@@ -15,7 +22,9 @@ export default function EventTable({
   emptyHint?: string
 }) {
   if (events.length === 0) {
-    return <p className='text-muted-foreground py-12 text-center'>{emptyHint}</p>
+    return (
+      <p className='text-muted-foreground py-12 text-center'>{emptyHint}</p>
+    )
   }
   return (
     <Table>
@@ -37,9 +46,13 @@ export default function EventTable({
             <TableCell>{e.event_type}</TableCell>
             <TableCell>{e.department}</TableCell>
             <TableCell>{e.item}</TableCell>
-            <TableCell className='max-w-[320px] truncate'>{e.conclusion}</TableCell>
+            <TableCell className='max-w-[320px] truncate'>
+              {e.conclusion}
+            </TableCell>
             <TableCell>
-              {e.receipt.length > 0 && <PaperclipIcon className='text-muted-foreground size-4' />}
+              {e.receipt.length > 0 && (
+                <PaperclipIcon className='text-muted-foreground size-4' />
+              )}
             </TableCell>
             <TableCell>
               <div className='flex gap-1'>
@@ -49,7 +62,9 @@ export default function EventTable({
                   </Link>
                 </Button>
                 <Button asChild variant='ghost' size='icon'>
-                  <Link to='/health/events/$eventId/edit' params={{ eventId: e.id }}>
+                  <Link
+                    to='/health/events/$eventId/edit'
+                    params={{ eventId: e.id }}>
                     <PencilIcon className='size-4' />
                   </Link>
                 </Button>

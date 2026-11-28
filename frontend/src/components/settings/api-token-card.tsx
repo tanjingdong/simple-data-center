@@ -107,8 +107,8 @@ export default function ApiTokenCard() {
             <p className='text-muted-foreground text-sm'>尚未生成令牌。</p>
             <Button
               className='w-fit'
-              onClick={handleGenerate}
-              disabled={generateMutation.isPending}>
+              disabled={generateMutation.isPending}
+              onClick={handleGenerate}>
               生成令牌
             </Button>
           </div>
@@ -126,14 +126,14 @@ export default function ApiTokenCard() {
             <div className='flex gap-2'>
               <Button
                 variant='secondary'
-                onClick={handleGenerate}
-                disabled={generateMutation.isPending}>
+                disabled={generateMutation.isPending}
+                onClick={handleGenerate}>
                 重置令牌
               </Button>
               <Button
                 variant='destructive'
-                onClick={handleDelete}
-                disabled={deleteMutation.isPending}>
+                disabled={deleteMutation.isPending}
+                onClick={handleDelete}>
                 删除令牌
               </Button>
             </div>

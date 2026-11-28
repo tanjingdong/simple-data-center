@@ -1,3 +1,4 @@
+import InputField from '@/components/form/input-field'
 import { Button } from '@/components/ui/button'
 import { Form } from '@/components/ui/form'
 import { errorToast, successToast } from '@/lib/toast'
@@ -13,7 +14,6 @@ import {
   startFrpc,
   stopFrpc
 } from '@/services/api-frpc'
-import InputField from '@/components/form/input-field'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ClientResponseError } from 'pocketbase'
@@ -211,9 +211,7 @@ export default function FrpcToolPage() {
           </Button>
           <Button
             variant='secondary'
-            disabled={
-              (!isStarting && !isRunning) || controlMutation.isPending
-            }
+            disabled={(!isStarting && !isRunning) || controlMutation.isPending}
             onClick={() => controlMutation.mutate('stop')}>
             停止
           </Button>
@@ -266,9 +264,7 @@ export default function FrpcToolPage() {
             <Button
               type='submit'
               className='w-fit'
-              disabled={
-                !form.formState.isDirty || saveMutation.isPending
-              }>
+              disabled={!form.formState.isDirty || saveMutation.isPending}>
               保存配置
             </Button>
           </form>

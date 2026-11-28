@@ -1,11 +1,12 @@
 import { Button } from '@/components/ui/button'
 import { Event } from '@/schemas/event-schema'
-import {
-  deleteEvent,
-  eventsOfOrgQueryOptions
-} from '@/services/api-events'
+import { deleteEvent, eventsOfOrgQueryOptions } from '@/services/api-events'
 import { organizationDetailQueryOptions } from '@/services/api-organizations'
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery
+} from '@tanstack/react-query'
 import { PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import EventCard from './event-card'

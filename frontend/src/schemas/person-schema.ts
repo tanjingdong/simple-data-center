@@ -12,7 +12,10 @@ export const personSchema = z.object({
   last_name: z.string().min(1, '姓不能为空'),
   first_name: z.string().min(1, '名不能为空'),
   gender: z.enum(['', '男', '女']).default(''),
-  birthday: z.string().regex(/^$|^\d{4}-\d{2}-\d{2}$/, '日期格式应为 yyyy-MM-dd').default(''),
+  birthday: z
+    .string()
+    .regex(/^$|^\d{4}-\d{2}-\d{2}$/, '日期格式应为 yyyy-MM-dd')
+    .default(''),
   id_card: z.string().default(''),
   ethnicity: z.string().default(''),
   blood_type: z.enum(['', 'A', 'B', 'AB', 'O']).default(''),
@@ -57,7 +60,10 @@ export const personResponseSchema = z.object({
   // (personSchema 表单与 personFormFields 不含该字段)
   search_text: z.string().catch(''),
   gender: z.string().catch(''),
-  birthday: z.string().catch('').transform((v) => v.slice(0, 10)),
+  birthday: z
+    .string()
+    .catch('')
+    .transform((v) => v.slice(0, 10)),
   id_card: z.string().catch(''),
   ethnicity: z.string().catch(''),
   blood_type: z.string().catch(''),

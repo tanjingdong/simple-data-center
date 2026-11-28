@@ -17,8 +17,15 @@ import {
   uploadFile
 } from '@/services/api-filestore'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  DownloadIcon,
+  GlobeIcon,
+  Link2Icon,
+  LockIcon,
+  Trash2Icon,
+  UploadIcon
+} from 'lucide-react'
 import { ClientResponseError } from 'pocketbase'
-import { DownloadIcon, GlobeIcon, Link2Icon, LockIcon, Trash2Icon, UploadIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
 
 export default function FilesPage() {
@@ -38,9 +45,10 @@ export default function FilesPage() {
       queryClient.invalidateQueries({ queryKey: ['my-files'] })
     },
     onError: (error) => {
-      const msg = error instanceof ClientResponseError
-        ? error.response?.error || error.message
-        : error
+      const msg =
+        error instanceof ClientResponseError
+          ? error.response?.error || error.message
+          : error
       errorToast('上传失败', msg)
     }
   })
@@ -52,24 +60,31 @@ export default function FilesPage() {
       queryClient.invalidateQueries({ queryKey: ['my-files'] })
     },
     onError: (error) => {
-      const msg = error instanceof ClientResponseError
-        ? error.response?.error || error.message
-        : error
+      const msg =
+        error instanceof ClientResponseError
+          ? error.response?.error || error.message
+          : error
       errorToast('删除失败', msg)
     }
   })
 
   const visibilityMutation = useMutation({
-    mutationFn: ({ id, visibility }: { id: string; visibility: 'public' | 'private' }) =>
-      updateFileVisibility(id, visibility),
+    mutationFn: ({
+      id,
+      visibility
+    }: {
+      id: string
+      visibility: 'public' | 'private'
+    }) => updateFileVisibility(id, visibility),
     onSuccess: () => {
       successToast('可见性已更新')
       queryClient.invalidateQueries({ queryKey: ['my-files'] })
     },
     onError: (error) => {
-      const msg = error instanceof ClientResponseError
-        ? error.response?.error || error.message
-        : error
+      const msg =
+        error instanceof ClientResponseError
+          ? error.response?.error || error.message
+          : error
       errorToast('更新失败', msg)
     }
   })
@@ -121,11 +136,11 @@ export default function FilesPage() {
         <div className='flex gap-2'>
           <input
             ref={fileInputRef}
-            type='file'
             multiple
-            onChange={handleUpload}
+            type='file'
             className='hidden'
             id='file-upload-input'
+            onChange={handleUpload}
           />
           <Button
             disabled={uploading}
@@ -148,7 +163,9 @@ export default function FilesPage() {
       ) : (
         <div className='space-y-2'>
           {files.map((file) => (
-            <Card key={file.id} className='hover:border-foreground/30 transition'>
+            <Card
+              key={file.id}
+              className='hover:border-foreground/30 transition'>
               <div className='flex items-center gap-4 p-4'>
                 {/* 文件图标 */}
                 <div className='bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg text-sm'>
@@ -158,31 +175,38 @@ export default function FilesPage() {
                 {/* 文件信息 */}
                 <div className='min-w-0 flex-1'>
                   <div className='flex items-center gap-2'>
-                    <span className='truncate font-medium'>{file.original_name}</span>
+                    <span className='truncate font-medium'>
+                      {file.original_name}
+                    </span>
                     <button
+                      className='shrink-0'
+                      title={
+                        file.visibility === 'public'
+                          ? '当前公开，点击设为私有'
+                          : '当前私有，点击设为公开'
+                      }
                       onClick={() =>
                         visibilityMutation.mutate({
                           id: file.id,
-                          visibility: file.visibility === 'public' ? 'private' : 'public'
+                          visibility:
+                            file.visibility === 'public' ? 'private' : 'public'
                         })
-                      }
-                      className='shrink-0'
-                      title={file.visibility === 'public' ? '当前公开，点击设为私有' : '当前私有，点击设为公开'}>
+                      }>
                       {file.visibility === 'public' ? (
                         <GlobeIcon className='size-3.5 text-green-600' />
                       ) : (
-                        <LockIcon className='size-3.5 text-muted-foreground' />
+                        <LockIcon className='text-muted-foreground size-3.5' />
                       )}
                     </button>
                     <button
+                      className='shrink-0'
+                      title='复制浏览链接(内联预览地址)'
                       onClick={() => {
                         copyText(getAbsoluteFileUrl(file.id, true))
                           .then(() => successToast('浏览链接已复制'))
                           .catch((err) => errorToast('复制失败', err))
-                      }}
-                      className='shrink-0'
-                      title='复制浏览链接(内联预览地址)'>
-                      <Link2Icon className='size-3.5 text-muted-foreground' />
+                      }}>
+                      <Link2Icon className='text-muted-foreground size-3.5' />
                     </button>
                   </div>
                   <div className='text-muted-foreground flex items-center gap-3 text-xs'>
@@ -217,7 +241,7 @@ export default function FilesPage() {
                   <Button
                     variant='ghost'
                     size='sm'
-                    className='size-8 p-0 text-destructive hover:text-destructive'
+                    className='text-destructive hover:text-destructive size-8 p-0'
                     title='删除'
                     onClick={() => {
                       if (confirm('确定要删除这个文件吗？')) {
@@ -241,7 +265,9 @@ function getFileIcon(mime: string): string {
   if (mime.startsWith('video/')) return '🎬'
   if (mime.startsWith('audio/')) return '🎵'
   if (mime.includes('pdf')) return '📄'
-  if (mime.includes('zip') || mime.includes('rar') || mime.includes('7z')) return '📦'
-  if (mime.includes('text') || mime.includes('json') || mime.includes('xml')) return '📝'
+  if (mime.includes('zip') || mime.includes('rar') || mime.includes('7z'))
+    return '📦'
+  if (mime.includes('text') || mime.includes('json') || mime.includes('xml'))
+    return '📝'
   return '📎'
 }

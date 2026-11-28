@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
 import type { HealthEvent } from '@/schemas/health-event-schema'
+import { describe, expect, it } from 'vitest'
 import {
   buildRelatedEvents,
   buildSummaryText,
@@ -44,22 +44,30 @@ describe('splitDetailLinks', () => {
 
   it('非法格式保持原样文本', () => {
     const detail = '[[事件123]] 与 [[普通文本]] 不解析'
-    expect(splitDetailLinks(detail, byId([]))).toEqual([{ kind: 'text', text: detail }])
+    expect(splitDetailLinks(detail, byId([]))).toEqual([
+      { kind: 'text', text: detail }
+    ])
   })
 
   it('无链接时整体为文本', () => {
-    expect(splitDetailLinks('纯文本', byId([]))).toEqual([{ kind: 'text', text: '纯文本' }])
+    expect(splitDetailLinks('纯文本', byId([]))).toEqual([
+      { kind: 'text', text: '纯文本' }
+    ])
   })
 })
 
 describe('linkLabel', () => {
   it('项目+结论', () => {
-    expect(linkLabel(event({ id: 'bbb222ccc333ddd', item: '眼压R', conclusion: '17mmHg' }))).toBe(
-      '眼压R:17mmHg'
-    )
+    expect(
+      linkLabel(
+        event({ id: 'bbb222ccc333ddd', item: '眼压R', conclusion: '17mmHg' })
+      )
+    ).toBe('眼压R:17mmHg')
   })
   it('只有项目', () => {
-    expect(linkLabel(event({ id: 'bbb222ccc333ddd', item: '眼压R', conclusion: '' }))).toBe('眼压R')
+    expect(
+      linkLabel(event({ id: 'bbb222ccc333ddd', item: '眼压R', conclusion: '' }))
+    ).toBe('眼压R')
   })
   it('无项目回退类型·时间', () => {
     expect(linkLabel(event())).toBe('门诊 · 2026-05-23')
@@ -68,7 +76,8 @@ describe('linkLabel', () => {
 
 describe('linkContextSnippet', () => {
   it('提取链接上下文(前后 12 字符,含省略号)', () => {
-    const detail = '体格检查:眼压R=17mmHg,眼压L=16mmHg,裸眼视力OD=0.6 [[事件abc123def456ghi]]。'
+    const detail =
+      '体格检查:眼压R=17mmHg,眼压L=16mmHg,裸眼视力OD=0.6 [[事件abc123def456ghi]]。'
     const snippet = linkContextSnippet(detail, 'abc123def456ghi')
     expect(snippet).toContain('[[事件abc123def456ghi]]')
     expect(snippet.startsWith('…')).toBe(true)
@@ -79,10 +88,18 @@ describe('linkContextSnippet', () => {
 })
 
 describe('buildRelatedEvents', () => {
-  const child = event({ id: 'bbb222ccc333ddd', event_type: '检查', item: '眼压R', conclusion: '17mmHg' })
+  const child = event({
+    id: 'bbb222ccc333ddd',
+    event_type: '检查',
+    item: '眼压R',
+    conclusion: '17mmHg'
+  })
 
   it('纯入链:被引用列中存在的来源事件 + 悬挂引用', () => {
-    const me = event({ id: 'ddd444eee555fff', referenced_by: [child.id, 'zzz111yyy222xxx'] })
+    const me = event({
+      id: 'ddd444eee555fff',
+      referenced_by: [child.id, 'zzz111yyy222xxx']
+    })
     const { direct, dangling } = buildRelatedEvents(me, [me, child])
     // 直接:被引用列中存在的来源事件
     expect(direct.map((e) => e.id)).toEqual([child.id])
@@ -91,7 +108,9 @@ describe('buildRelatedEvents', () => {
   })
 
   it('悬挂引用按原顺序去重', () => {
-    const me = event({ referenced_by: ['zzz111yyy222xxx', 'aaa111bbb222ccc', 'zzz111yyy222xxx'] })
+    const me = event({
+      referenced_by: ['zzz111yyy222xxx', 'aaa111bbb222ccc', 'zzz111yyy222xxx']
+    })
     const { direct, dangling } = buildRelatedEvents(me, [me])
     expect(direct).toEqual([])
     expect(dangling).toEqual(['zzz111yyy222xxx', 'aaa111bbb222ccc'])
@@ -109,7 +128,12 @@ describe('buildSummaryText', () => {
   it('按顺序生成摘要文本(含结论与详述)', () => {
     const events = [
       event({ item: '眼压R', conclusion: '17mmHg', detail: '' }),
-      event({ id: 'bbb222ccc333ddd', item: '', conclusion: '过敏性结膜炎', detail: '主诉:眼睛疼痛。' })
+      event({
+        id: 'bbb222ccc333ddd',
+        item: '',
+        conclusion: '过敏性结膜炎',
+        detail: '主诉:眼睛疼痛。'
+      })
     ]
     const text = buildSummaryText(events)
     expect(text).toContain('【2026-05-23 | 门诊 | 眼压R | 眼科】')

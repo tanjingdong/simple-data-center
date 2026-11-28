@@ -22,7 +22,10 @@ function findDashboardAuthKey(): string {
   )
 }
 
-export const adminPb = new PocketBase('/', new LocalAuthStore(findDashboardAuthKey()))
+export const adminPb = new PocketBase(
+  '/',
+  new LocalAuthStore(findDashboardAuthKey())
+)
 
 export type FrpcStatus =
   | 'unused'

@@ -9,7 +9,9 @@ type CancellationFlag = { enableAutoCancellation: boolean }
 
 describe('pb 单例', () => {
   it('关闭 SDK 自动取消:取消键不含查询串,同集合并发 GET 会互相取消', () => {
-    expect((pb as unknown as CancellationFlag).enableAutoCancellation).toBe(false)
+    expect((pb as unknown as CancellationFlag).enableAutoCancellation).toBe(
+      false
+    )
   })
 
   it('保持默认 baseUrl "/",不写死后端地址(交由 vite 代理)', () => {

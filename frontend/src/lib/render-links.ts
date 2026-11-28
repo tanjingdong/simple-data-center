@@ -25,7 +25,9 @@ export function splitDetailLinks(
     const id = m[1]
     const target = eventsById.get(id)
     parts.push(
-      target ? { kind: 'link', id, label: linkLabel(target) } : { kind: 'dangling', id }
+      target
+        ? { kind: 'link', id, label: linkLabel(target) }
+        : { kind: 'dangling', id }
     )
     cursor = m.index + m[0].length
   }
@@ -37,8 +39,11 @@ export function splitDetailLinks(
 
 // 链接标签:「项目:结论」(如 眼压R:17mmHg);无项目回退「类型 · 时间」
 export function linkLabel(event: HealthEvent): string {
-  if (event.item) return event.conclusion ? `${event.item}:${event.conclusion}` : event.item
-  return event.event_type ? `${event.event_type} · ${event.happen_at}` : event.happen_at
+  if (event.item)
+    return event.conclusion ? `${event.item}:${event.conclusion}` : event.item
+  return event.event_type
+    ? `${event.event_type} · ${event.happen_at}`
+    : event.happen_at
 }
 
 // 从源事件详述中提取指向目标的链接上下文片段(前后各 12 字符,含省略号);
@@ -67,7 +72,9 @@ export function buildRelatedEvents(
   const direct = (event.referenced_by ?? [])
     .map((id) => byId.get(id))
     .filter((e): e is HealthEvent => e !== undefined)
-  const dangling = [...new Set((event.referenced_by ?? []).filter((id) => !byId.has(id)))]
+  const dangling = [
+    ...new Set((event.referenced_by ?? []).filter((id) => !byId.has(id)))
+  ]
   return { direct, dangling }
 }
 

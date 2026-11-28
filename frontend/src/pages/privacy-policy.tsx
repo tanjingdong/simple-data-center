@@ -60,7 +60,8 @@ export default function PrivacyPolicyPage() {
             指通过使用服务或服务基础设施本身自动收集的数据(例如页面访问时长)。
           </li>
           <li>
-            <strong>网站</strong>指 Simple Data Center,可通过部署者提供的服务地址访问
+            <strong>网站</strong>指 Simple Data
+            Center,可通过部署者提供的服务地址访问
           </li>
           <li>
             <strong>您</strong>

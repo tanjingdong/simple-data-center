@@ -1,3 +1,5 @@
+import InputField from '@/components/form/input-field'
+import TextAreaField from '@/components/form/text-area-field'
 import { Button } from '@/components/ui/button'
 import { Form } from '@/components/ui/form'
 import { errorToast, successToast } from '@/lib/toast'
@@ -8,8 +10,6 @@ import {
   saveFilestoreConfig
 } from '@/services/api-filestore'
 import { isSuperuserAuthed, logoutSuperuser } from '@/services/api-frpc'
-import InputField from '@/components/form/input-field'
-import TextAreaField from '@/components/form/text-area-field'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ClientResponseError } from 'pocketbase'
@@ -137,7 +137,8 @@ export default function FilestoreToolPage() {
       filestore_alist_token: config.alist_token ?? '',
       filestore_max_size: config.max_size ?? 10485760,
       filestore_allowed_mimes: config.allowed_mimes ?? '',
-      filestore_download_mode: (config.download_mode as 'direct' | 'proxy') ?? 'direct',
+      filestore_download_mode:
+        (config.download_mode as 'direct' | 'proxy') ?? 'direct',
       filestore_storage_path: config.storage_path ?? '/simple-data-center',
       filestore_placeholder_denied: config.placeholder_denied ?? '',
       filestore_placeholder_error: config.placeholder_error ?? ''
@@ -157,9 +158,10 @@ export default function FilestoreToolPage() {
       queryClient.invalidateQueries({ queryKey: ['filestore-config'] })
     },
     onError: (error) => {
-      const msg = error instanceof ClientResponseError
-        ? error.response?.error || error.message
-        : error
+      const msg =
+        error instanceof ClientResponseError
+          ? error.response?.error || error.message
+          : error
       errorToast('保存配置失败', msg)
     }
   })
@@ -170,7 +172,10 @@ export default function FilestoreToolPage() {
       if (result.ok) {
         successToast('Alist 连通正常')
       } else {
-        errorToast('Alist 连通性检查失败', new Error(result.error ?? '未知错误'))
+        errorToast(
+          'Alist 连通性检查失败',
+          new Error(result.error ?? '未知错误')
+        )
       }
     },
     onError: (error) => errorToast('连通性检查失败', error)
@@ -234,7 +239,9 @@ export default function FilestoreToolPage() {
                       disabled={saveMutation.isPending}
                     />
                     {field.hint && (
-                      <p className='text-muted-foreground mt-1 text-xs'>{field.hint}</p>
+                      <p className='text-muted-foreground mt-1 text-xs'>
+                        {field.hint}
+                      </p>
                     )}
                   </div>
                 )
@@ -251,7 +258,9 @@ export default function FilestoreToolPage() {
                       disabled={saveMutation.isPending}
                     />
                     {field.hint && (
-                      <p className='text-muted-foreground mt-1 text-xs'>{field.hint}</p>
+                      <p className='text-muted-foreground mt-1 text-xs'>
+                        {field.hint}
+                      </p>
                     )}
                   </div>
                 )
@@ -266,7 +275,9 @@ export default function FilestoreToolPage() {
                     disabled={saveMutation.isPending}
                   />
                   {field.hint && (
-                    <p className='text-muted-foreground mt-1 text-xs'>{field.hint}</p>
+                    <p className='text-muted-foreground mt-1 text-xs'>
+                      {field.hint}
+                    </p>
                   )}
                 </div>
               )

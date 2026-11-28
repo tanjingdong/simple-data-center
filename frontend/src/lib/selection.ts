@@ -1,3 +1,4 @@
+import type { Organization } from '@/schemas/organization-schema'
 import type { PersonWithOrg } from '@/services/api-persons'
 
 // 检索范围(类型切换)
@@ -48,17 +49,38 @@ export function buildDatasetKey(
   return `${viewMode}|${scope}|${JSON.stringify(applied)}`
 }
 
-// 导出选择:勾选的人员 + 跳过的组织数
-export function selectExportedPersons(
+// 当前页可勾选的键:只包含当前 scope 下真正渲染出来的区段
+export function visibleSelectionKeys(
+  persons: PersonWithOrg[],
+  orgs: Organization[],
+  scope: SearchScope
+): CheckedKey[] {
+  const personKeys =
+    scope === 'organizations'
+      ? []
+      : persons.map((p) => checkKey('persons', p.id))
+  const orgKeys =
+    scope === 'persons' ? [] : orgs.map((o) => checkKey('organizations', o.id))
+  return [...personKeys, ...orgKeys]
+}
+
+// 导出选择:人员与组织各自保持输入顺序,未勾选的忽略
+export function selectExportTargets(
   checked: Set<CheckedKey>,
-  persons: PersonWithOrg[]
-): { exported: PersonWithOrg[]; skippedOrgs: number } {
-  const exported = persons.filter((p) => checked.has(checkKey('persons', p.id)))
-  let skippedOrgs = 0
-  for (const key of checked) {
-    if (key.startsWith('organizations:')) skippedOrgs += 1
+  persons: PersonWithOrg[],
+  orgs: Organization[]
+): { persons: PersonWithOrg[]; orgs: Organization[] } {
+  return {
+    persons: persons.filter((p) => checked.has(checkKey('persons', p.id))),
+    orgs: orgs.filter((o) => checked.has(checkKey('organizations', o.id)))
   }
-  return { exported, skippedOrgs }
+}
+
+// 批量导出上限:人员 + 组织合计
+export const EXPORT_MAX_COUNT = 200
+
+export function exceedsExportLimit(count: number): boolean {
+  return count > EXPORT_MAX_COUNT
 }
 
 // 默认检索判断:无任何已应用过滤条件(含 query)即视为"未检索"。

@@ -79,11 +79,15 @@ export default function OrganizationOverview({
             label='备注'
             node={
               organization.notes ? (
-                <span className='whitespace-pre-line'>{organization.notes}</span>
+                <span className='whitespace-pre-line'>
+                  {organization.notes}
+                </span>
               ) : undefined
             }
           />
-          {!hasDetail && <p className='text-muted-foreground text-sm'>暂无内容</p>}
+          {!hasDetail && (
+            <p className='text-muted-foreground text-sm'>暂无内容</p>
+          )}
         </CardContent>
       </Card>
     </div>

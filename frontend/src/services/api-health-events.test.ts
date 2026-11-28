@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
 import type { HealthEvent } from '@/schemas/health-event-schema'
+import { describe, expect, it } from 'vitest'
 import {
   departmentOptionsOf,
   emptyHealthEventFilters,
@@ -49,17 +49,26 @@ describe('filterHealthEvents', () => {
   ]
 
   it('按人过滤', () => {
-    const got = filterHealthEvents(events, { ...emptyHealthEventFilters, person: '谭祺宝' })
+    const got = filterHealthEvents(events, {
+      ...emptyHealthEventFilters,
+      person: '谭祺宝'
+    })
     expect(got.map((e) => e.id)).toEqual(['bbb222ccc333ddd'])
   })
 
   it('按类型多选过滤', () => {
-    const got = filterHealthEvents(events, { ...emptyHealthEventFilters, eventTypes: ['门诊', '筛查'] })
+    const got = filterHealthEvents(events, {
+      ...emptyHealthEventFilters,
+      eventTypes: ['门诊', '筛查']
+    })
     expect(got.map((e) => e.id)).toEqual(['abc123def456ghi', 'ccc333ddd444eee'])
   })
 
   it('按科属多选过滤', () => {
-    const got = filterHealthEvents(events, { ...emptyHealthEventFilters, departments: ['体检科'] })
+    const got = filterHealthEvents(events, {
+      ...emptyHealthEventFilters,
+      departments: ['体检科']
+    })
     expect(got.map((e) => e.id)).toEqual(['bbb222ccc333ddd'])
   })
 
@@ -73,13 +82,30 @@ describe('filterHealthEvents', () => {
   })
 
   it('按关键词全文搜索(项目/结论/详述/机构/类型)', () => {
-    expect(filterHealthEvents(events, { ...emptyHealthEventFilters, keyword: '眼压' }).length).toBe(0)
-    expect(filterHealthEvents(events, { ...emptyHealthEventFilters, keyword: '体重' }).map((e) => e.id))
-      .toEqual(['bbb222ccc333ddd'])
-    expect(filterHealthEvents(events, { ...emptyHealthEventFilters, keyword: '曲靖市第二人民医院' }).map((e) => e.id))
-      .toEqual(['abc123def456ghi'])
-    expect(filterHealthEvents(events, { ...emptyHealthEventFilters, keyword: '常规体检' }).map((e) => e.id))
-      .toEqual(['bbb222ccc333ddd'])
+    expect(
+      filterHealthEvents(events, {
+        ...emptyHealthEventFilters,
+        keyword: '眼压'
+      }).length
+    ).toBe(0)
+    expect(
+      filterHealthEvents(events, {
+        ...emptyHealthEventFilters,
+        keyword: '体重'
+      }).map((e) => e.id)
+    ).toEqual(['bbb222ccc333ddd'])
+    expect(
+      filterHealthEvents(events, {
+        ...emptyHealthEventFilters,
+        keyword: '曲靖市第二人民医院'
+      }).map((e) => e.id)
+    ).toEqual(['abc123def456ghi'])
+    expect(
+      filterHealthEvents(events, {
+        ...emptyHealthEventFilters,
+        keyword: '常规体检'
+      }).map((e) => e.id)
+    ).toEqual(['bbb222ccc333ddd'])
   })
 
   it('空条件返回全部', () => {
@@ -89,10 +115,15 @@ describe('filterHealthEvents', () => {
 
 describe('personOptionsOf / departmentOptionsOf', () => {
   it('提取去重排序的历史值', () => {
-    expect(personOptionsOf([event(), event({ person: '谭祺宝' }), event({ person: '李杰' })])).toEqual([
-      '李杰',
-      '谭祺宝'
-    ])
-    expect(departmentOptionsOf([event(), event({ department: '体检科' })])).toEqual(['体检科', '眼科'])
+    expect(
+      personOptionsOf([
+        event(),
+        event({ person: '谭祺宝' }),
+        event({ person: '李杰' })
+      ])
+    ).toEqual(['李杰', '谭祺宝'])
+    expect(
+      departmentOptionsOf([event(), event({ department: '体检科' })])
+    ).toEqual(['体检科', '眼科'])
   })
 })

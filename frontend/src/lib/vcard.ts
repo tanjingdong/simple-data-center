@@ -1,4 +1,5 @@
 // vCard 3.0 属性值转义:顺序固定(反斜杠 → 分号 → 换行),避免二次转义。
+// 换行先统一 CRLF/CR → LF:否则原始 CR 会留在行内,切断 vCard 的行结构。
 // 分号必须转义(N/ORG/ADR 结构化分隔符)。
 // 逗号在这里一律**不**转义:微信等解析器不还原 `\,`,转义会让名片里残留反斜杠(2026-08-09 实测)。
 // 但 ORG/TITLE 的并列位次把 `\,` 用作多值分隔符(见 joinPositionValues),
@@ -6,10 +7,15 @@
 // 因此位次值内的 `,` / `，` 在拼装前统一规范化为 `、`(中文顿号,等价写法),不做转义;
 // 其它字段(FN/N/TEL/CATEGORIES 等)没有这个冲突,逗号保持原样。
 export function escapeVCardValue(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/\n/g, '\\n')
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/\n/g, '\\n')
 }
 
 import type { PositionSlots } from '@/lib/position-slots'
+import type { Organization } from '@/schemas/organization-schema'
 import type { PersonWithOrg } from '@/services/api-persons'
 
 // 位次值规范化:去首尾空白,并把半角/全角逗号统一为顿号。
@@ -112,16 +118,33 @@ export function buildVCardFile(
     .join('\r\n')
 }
 
+// 人员 + 组织混合拼接:人员卡在前、组织卡在后,空卡过滤;positionIndex 为「人员 id → 并列位次」
+export function buildMixedVCardFile(
+  persons: PersonWithOrg[],
+  orgs: Organization[],
+  positionIndex?: Map<string, PositionSlots>
+): string {
+  return [
+    ...persons.map((person) =>
+      buildVCard(person, positionIndex?.get(person.id))
+    ),
+    ...orgs.map((org) => buildOrgVCard(org))
+  ]
+    .filter(Boolean)
+    .join('\r\n')
+}
+
 import { dateToString } from './date-convert'
 
+// 人员 + 组织混合导出;返回是否真的生成了文件(false = 内容为空,未下载)。
 // Blob 默认输出 UTF-8 无 BOM;文件名含日期(无横线)避免覆盖
 export function downloadVCard(
-  persons: PersonWithOrg[],
+  input: { persons: PersonWithOrg[]; orgs: Organization[] },
   positionIndex?: Map<string, PositionSlots>
-): void {
-  const content = buildVCardFile(persons, positionIndex)
+): boolean {
+  const content = buildMixedVCardFile(input.persons, input.orgs, positionIndex)
   // 空内容直接返回,避免下载空文件
-  if (!content) return
+  if (!content) return false
   const blob = new Blob([content], { type: 'text/vcard;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -131,6 +154,7 @@ export function downloadVCard(
   a.click()
   a.remove()
   URL.revokeObjectURL(url)
+  return true
 }
 
 // 二维码容量上限:v40 + 纠错级别 L 的最大字节容量(byte mode)
@@ -151,4 +175,69 @@ export function isVCardOverLimit(
   positions?: PositionSlots
 ): boolean {
   return buildVCardBytes(person, positions).length > VCARD_QR_MAX_BYTES
+}
+
+// 组织联系人生成自指公司卡:N/FN/ORG 同为组织名称,名称为空白返回 ''(调用方跳过)。
+// 内部字段(importance_level、search_text)一律不导出。
+export function buildOrgVCard(org: Organization): string {
+  // 空白值等同于缺失:否则 `'   '` 会输出带空白的 TEL/EMAIL,破坏占位邮箱的识别
+  const name = org.name.trim()
+  if (!name) return ''
+  const phone = org.phone.trim()
+  const email = org.email.trim()
+
+  const escapedName = escapeVCardValue(name)
+  const lines: string[] = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `UID:${org.id}`,
+    `N:;${escapedName};;;`,
+    `FN:${escapedName}`,
+    `ORG:${escapedName}`
+  ]
+  if (phone) {
+    lines.push(`TEL;TYPE=WORK,PREF:${escapeVCardValue(phone)}`)
+  } else {
+    // 与人员卡同口径:无电话也输出空值行,否则部分系统不导入该条目
+    lines.push('TEL;TYPE=WORK,PREF:')
+  }
+  if (email) {
+    lines.push(`EMAIL;TYPE=INTERNET:${escapeVCardValue(email)}`)
+  } else {
+    // 无此占位邮箱会导致红米手机等自带相机扫描功能无法识别(与人员卡 2026-08-09 实测结论一致)
+    lines.push('EMAIL;TYPE=INTERNET:EMAIL@信息.缺失')
+  }
+  if (org.address) {
+    lines.push(`ADR;TYPE=WORK:;;${escapeVCardValue(org.address)};;;;`)
+  }
+  // URL 按规范原样输出(仅去掉 CR/LF,防止切断行结构);转义会破坏含 `;` 的合法 URI
+  const map = org.map.replace(/[\r\n]/g, '')
+  if (map) {
+    lines.push(`URL:${map}`)
+  }
+  if (org.notes) {
+    lines.push(`NOTE:${escapeVCardValue(org.notes)}`)
+  }
+  // 类型按半角/全角逗号拆分,trim 后丢空段,再逐项转义并以逗号连接(CATEGORIES 多值分隔符)
+  const types = org.type
+    .split(/[,，]/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+  if (types.length) {
+    lines.push(`CATEGORIES:${types.map(escapeVCardValue).join(',')}`)
+  }
+  // Apple 扩展:iOS 识别为公司而非人名;其余导入器忽略未知属性
+  lines.push('X-ABShowAs:COMPANY')
+  lines.push('END:VCARD')
+  return lines.join('\r\n')
+}
+
+// 与人员卡同构:vCard 字符串的 UTF-8 字节数组,二维码编码输入与容量校验依据
+export function buildOrgVCardBytes(org: Organization): Uint8Array {
+  return new TextEncoder().encode(buildOrgVCard(org))
+}
+
+// 判断该组织的 vCard 是否超出二维码容量上限(超出则二维码无法生成)
+export function isOrgVCardOverLimit(org: Organization): boolean {
+  return buildOrgVCardBytes(org).length > VCARD_QR_MAX_BYTES
 }

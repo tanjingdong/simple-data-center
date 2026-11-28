@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Sheet,
   SheetContent,
@@ -6,7 +7,6 @@ import {
   SheetTitle,
   SheetTrigger
 } from '@/components/ui/sheet'
-import { Input } from '@/components/ui/input'
 import {
   appendChatMessage,
   ChatMessage,
@@ -76,7 +76,9 @@ export function ChatButton({ target }: { target: WorkbenchTarget }) {
           <MessageSquareIcon className='size-5' />
         </Button>
       </SheetTrigger>
-      <SheetContent side='right' className='flex w-[380px] flex-col gap-3 sm:w-[420px]'>
+      <SheetContent
+        side='right'
+        className='flex w-[380px] flex-col gap-3 sm:w-[420px]'>
         <SheetHeader className='border-b pb-2'>
           <SheetTitle>对话</SheetTitle>
           <p className='text-muted-foreground text-xs'>
@@ -93,9 +95,7 @@ export function ChatButton({ target }: { target: WorkbenchTarget }) {
             <div
               key={msg.id}
               className={
-                msg.role === 'user'
-                  ? 'flex justify-end'
-                  : 'flex justify-start'
+                msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'
               }>
               <div
                 className={

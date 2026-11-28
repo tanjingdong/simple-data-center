@@ -41,7 +41,8 @@ function run<T>(options: { queryFn?: unknown }): Promise<T> {
 // 取记录到的 getFullList 参数
 function filterOf(callIndex = 0): string {
   const arg = getFullList.mock.calls[callIndex]?.[0] as
-    { filter?: string } | undefined
+    | { filter?: string }
+    | undefined
   return arg?.filter ?? ''
 }
 

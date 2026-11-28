@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { errorToast, successToast } from '@/lib/toast'
+import { buildOrgVCard } from '@/lib/vcard'
 import {
   deleteOrganization,
   organizationDetailQueryOptions
@@ -9,7 +10,7 @@ import {
   useQueryClient,
   useSuspenseQuery
 } from '@tanstack/react-query'
-import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { PencilIcon, PlusIcon, QrCodeIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import EventFormDialog from './event-form-dialog'
 import OrganizationEventsTab from './organization-events-tab'
@@ -17,6 +18,7 @@ import OrganizationForm from './organization-form'
 import OrganizationOverview from './organization-overview'
 import OrganizationPeopleTab from './organization-people-tab'
 import { SimpleTabs } from './simple-tabs'
+import VCardQrDialog from './vcard-qr-dialog'
 
 // 组织详情:概况/相关人员/事件 三个 Tab(相关人员=全部提及该组织且含人物 token 的事件);编辑进入 OrganizationForm;
 // 删除确认后:引用该组织的事件整条保留(事件里的组织 token 仍指向已删组织,参与方显示为已删除),
@@ -37,6 +39,7 @@ export default function OrganizationDetail({
     organizationDetailQueryOptions(orgId)
   )
   const [editing, setEditing] = useState(false)
+  const [showQr, setShowQr] = useState(false)
   const [eventOpen, setEventOpen] = useState(false)
   const queryClient = useQueryClient()
 
@@ -66,9 +69,23 @@ export default function OrganizationDetail({
     )
   }
 
+  if (showQr) {
+    return (
+      <VCardQrDialog
+        title='组织二维码'
+        name={organization.name}
+        vcard={buildOrgVCard(organization)}
+        hint='用手机相机扫码即可保存组织联系方式'
+        overLimitText='组织信息过多,超出二维码容量上限'
+        onClose={() => setShowQr(false)}
+      />
+    )
+  }
+
   return (
     <div className='flex h-full flex-col gap-3 p-2'>
-      <div className='flex items-center justify-between'>
+      {/* 窄屏放不下时按钮组整体换行,避免挤压组织名称标题 */}
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         <h1 className='text-xl font-bold'>{organization.name}</h1>
         <div className='flex items-center gap-2'>
           <Button
@@ -76,6 +93,9 @@ export default function OrganizationDetail({
             size='sm'
             onClick={() => setEventOpen(true)}>
             <PlusIcon className='size-4' /> 新增事件
+          </Button>
+          <Button variant='outline' size='sm' onClick={() => setShowQr(true)}>
+            <QrCodeIcon className='size-4' /> 二维码
           </Button>
           <Button variant='outline' size='sm' onClick={() => setEditing(true)}>
             <PencilIcon className='size-4' /> 编辑

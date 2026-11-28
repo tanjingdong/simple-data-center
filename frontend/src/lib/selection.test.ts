@@ -1,16 +1,29 @@
+import type { Organization } from '@/schemas/organization-schema'
 import type { PersonWithOrg } from '@/services/api-persons'
 import { describe, expect, it } from 'vitest'
 import {
   buildDatasetKey,
   checkKey,
   countChecked,
+  exceedsExportLimit,
+  EXPORT_MAX_COUNT,
   isDefaultSearch,
-  selectExportedPersons,
-  toggleCheck
+  selectExportTargets,
+  toggleCheck,
+  visibleSelectionKeys
 } from './selection'
 
 function makePerson(id: string, name: string): PersonWithOrg {
   return { id, last_name: name, first_name: '' } as unknown as PersonWithOrg
+}
+
+function makeOrg(id: string): Organization {
+  return {
+    id,
+    name: `组织${id}`,
+    search_text: `组织${id}`,
+    type: ''
+  } as unknown as Organization
 }
 
 describe('checkKey / toggleCheck', () => {
@@ -48,23 +61,94 @@ describe('buildDatasetKey', () => {
   })
 })
 
-describe('selectExportedPersons', () => {
-  it('仅导出勾选的人员,统计被跳过的组织', () => {
+describe('selectExportTargets', () => {
+  it('人员与组织各自按输入顺序过滤', () => {
     const persons = [makePerson('p1', '张'), makePerson('p2', '李')]
+    const orgs = [makeOrg('o1'), makeOrg('o2')]
     const checked = new Set([
-      checkKey('persons', 'p1'),
-      checkKey('organizations', 'o1')
+      checkKey('organizations', 'o2'),
+      checkKey('persons', 'p2')
     ])
-    const { exported, skippedOrgs } = selectExportedPersons(checked, persons)
-    expect(exported.map((p) => p.id)).toEqual(['p1'])
-    expect(skippedOrgs).toBe(1)
+    const result = selectExportTargets(checked, persons, orgs)
+    expect(result.persons.map((p) => p.id)).toEqual(['p2'])
+    expect(result.orgs.map((o) => o.id)).toEqual(['o2'])
   })
 
-  it('无勾选人员时导出为空', () => {
-    const persons = [makePerson('p1', '张')]
-    const { exported, skippedOrgs } = selectExportedPersons(new Set(), persons)
-    expect(exported).toEqual([])
-    expect(skippedOrgs).toBe(0)
+  it('人员与组织各自按输入顺序过滤(多元素)', () => {
+    const persons = [makePerson('p1', '张'), makePerson('p2', '李')]
+    const orgs = [makeOrg('o1'), makeOrg('o2')]
+    const checked = new Set([
+      checkKey('persons', 'p2'),
+      checkKey('persons', 'p1'),
+      checkKey('organizations', 'o2'),
+      checkKey('organizations', 'o1')
+    ])
+    const result = selectExportTargets(checked, persons, orgs)
+    expect(result.persons.map((p) => p.id)).toEqual(['p1', 'p2'])
+    expect(result.orgs.map((o) => o.id)).toEqual(['o1', 'o2'])
+  })
+
+  it('只勾组织时人员为空、组织非空', () => {
+    const result = selectExportTargets(
+      new Set([checkKey('organizations', 'o1')]),
+      [makePerson('p1', '张')],
+      [makeOrg('o1')]
+    )
+    expect(result.persons).toEqual([])
+    expect(result.orgs.map((o) => o.id)).toEqual(['o1'])
+  })
+
+  it('勾选但不在当前列表的 id 被忽略', () => {
+    const result = selectExportTargets(
+      new Set([checkKey('persons', 'pX'), checkKey('organizations', 'oX')]),
+      [makePerson('p1', '张')],
+      [makeOrg('o1')]
+    )
+    expect(result.persons).toEqual([])
+    expect(result.orgs).toEqual([])
+  })
+
+  it('空勾选返回两个空数组', () => {
+    expect(
+      selectExportTargets(new Set(), [makePerson('p1', '张')], [makeOrg('o1')])
+    ).toEqual({ persons: [], orgs: [] })
+  })
+})
+
+describe('visibleSelectionKeys', () => {
+  const persons = [makePerson('p1', '张'), makePerson('p2', '李')]
+  const orgs = [makeOrg('o1'), makeOrg('o2')]
+
+  it("scope='all' 返回人员键在前、组织键在后", () => {
+    expect(visibleSelectionKeys(persons, orgs, 'all')).toEqual([
+      checkKey('persons', 'p1'),
+      checkKey('persons', 'p2'),
+      checkKey('organizations', 'o1'),
+      checkKey('organizations', 'o2')
+    ])
+  })
+
+  it("scope='persons' 只返回人员键,不勾选未渲染的组织行", () => {
+    expect(visibleSelectionKeys(persons, orgs, 'persons')).toEqual([
+      checkKey('persons', 'p1'),
+      checkKey('persons', 'p2')
+    ])
+  })
+
+  it("scope='organizations' 只返回组织键", () => {
+    expect(visibleSelectionKeys(persons, orgs, 'organizations')).toEqual([
+      checkKey('organizations', 'o1'),
+      checkKey('organizations', 'o2')
+    ])
+  })
+})
+
+describe('exceedsExportLimit', () => {
+  it('200 及以下允许,201 起超限', () => {
+    expect(EXPORT_MAX_COUNT).toBe(200)
+    expect(exceedsExportLimit(0)).toBe(false)
+    expect(exceedsExportLimit(200)).toBe(false)
+    expect(exceedsExportLimit(201)).toBe(true)
   })
 })
 

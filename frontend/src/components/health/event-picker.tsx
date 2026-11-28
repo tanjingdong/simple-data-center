@@ -1,5 +1,3 @@
-import { PlusIcon } from 'lucide-react'
-import * as React from 'react'
 import EventForm from '@/components/health/event-form'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,6 +15,8 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import type { HealthEvent } from '@/schemas/health-event-schema'
+import { PlusIcon } from 'lucide-react'
+import * as React from 'react'
 
 // 「插入事件链接」选择器:两种模式——
 //  1. 选择模式:搜索已有事件(人/类型/项目/时间),选中后回调插入 [[事件<ID>]];

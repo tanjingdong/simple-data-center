@@ -89,8 +89,8 @@ export default function Navigation() {
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem
-                onClick={logout}
-                className='flex w-full cursor-pointer items-center gap-2'>
+                className='flex w-full cursor-pointer items-center gap-2'
+                onClick={logout}>
                 <LogOutIcon className='size-4' />
                 退出登录
               </DropdownMenuItem>

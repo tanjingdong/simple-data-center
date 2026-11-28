@@ -1,6 +1,3 @@
-import { useMutation } from '@tanstack/react-query'
-import { RefreshCcwIcon } from 'lucide-react'
-import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,12 +8,17 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { pb } from '@/services/pocketbase'
+import { useMutation } from '@tanstack/react-query'
+import { RefreshCcwIcon } from 'lucide-react'
+import { useState } from 'react'
 
 // 重建索引:health 业务功能(入口与「新建事件」并列于 /health 右上角)。
 // 点击先确认(全库重扫、可安全重复执行),确认后调用 POST /api/health/rebuild
 // (登录用户),完成后弹窗告知执行结果。
 export default function RebuildIndexButton() {
-  const [stage, setStage] = useState<'idle' | 'confirm' | 'running' | 'done' | 'error'>('idle')
+  const [stage, setStage] = useState<
+    'idle' | 'confirm' | 'running' | 'done' | 'error'
+  >('idle')
   const [errorMsg, setErrorMsg] = useState('')
 
   const rebuildMutation = useMutation({
@@ -42,7 +44,10 @@ export default function RebuildIndexButton() {
 
   return (
     <>
-      <Button variant='outline' size='default' onClick={() => setStage('confirm')}>
+      <Button
+        variant='outline'
+        size='default'
+        onClick={() => setStage('confirm')}>
         <RefreshCcwIcon className='size-4' /> 重建索引
       </Button>
 
@@ -64,7 +69,7 @@ export default function RebuildIndexButton() {
             <Button variant='outline' onClick={close}>
               取消
             </Button>
-            <Button onClick={start} disabled={stage === 'running'}>
+            <Button disabled={stage === 'running'} onClick={start}>
               {stage === 'running' ? '重建中…' : '确认重建'}
             </Button>
           </DialogFooter>
@@ -72,10 +77,14 @@ export default function RebuildIndexButton() {
       </Dialog>
 
       {/* 结果对话框 */}
-      <Dialog open={stage === 'done' || stage === 'error'} onOpenChange={(v) => !v && close()}>
+      <Dialog
+        open={stage === 'done' || stage === 'error'}
+        onOpenChange={(v) => !v && close()}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{stage === 'done' ? '重建完成' : '重建失败'}</DialogTitle>
+            <DialogTitle>
+              {stage === 'done' ? '重建完成' : '重建失败'}
+            </DialogTitle>
             <DialogDescription>
               {stage === 'done'
                 ? '已按全部事件的详述文本重新生成被关联列表。'

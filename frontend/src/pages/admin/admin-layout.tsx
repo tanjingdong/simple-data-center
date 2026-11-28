@@ -40,7 +40,10 @@ function ToolMenu() {
 export default function AdminLayout() {
   // 管理会话与 PB Dashboard(/_ )共享 pb_auth 键,onChange 订阅登录/退出变化
   const [authed, setAuthed] = useState(isSuperuserAuthed)
-  useEffect(() => adminPb.authStore.onChange(() => setAuthed(isSuperuserAuthed())), [])
+  useEffect(
+    () => adminPb.authStore.onChange(() => setAuthed(isSuperuserAuthed())),
+    []
+  )
 
   // 管理会话失效(主动退出、跨标签页 Dashboard 退出或 token 过期):整页跳转 /_ 重新登录
   useEffect(() => {
@@ -59,8 +62,8 @@ export default function AdminLayout() {
           <Button
             variant='ghost'
             size='sm'
-            onClick={handleLogout}
-            className='mt-auto flex items-center justify-start gap-1.5 text-sm'>
+            className='mt-auto flex items-center justify-start gap-1.5 text-sm'
+            onClick={handleLogout}>
             <LogOutIcon className='size-4' />
             退出管理
           </Button>

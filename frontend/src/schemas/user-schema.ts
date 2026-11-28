@@ -28,13 +28,10 @@ export const updateUserProfileSchema = z
     password: z.string().optional(),
     passwordConfirm: z.string().optional()
   })
-  .refine(
-    (data) => (data.password ?? '') === (data.passwordConfirm ?? ''),
-    {
-      message: '两次输入的密码不一致',
-      path: ['passwordConfirm']
-    }
-  )
+  .refine((data) => (data.password ?? '') === (data.passwordConfirm ?? ''), {
+    message: '两次输入的密码不一致',
+    path: ['passwordConfirm']
+  })
   .refine(
     (data) => {
       // 对 undefined 与空字符串一视同仁(表单字段可能未注册或未触碰)
@@ -43,8 +40,7 @@ export const updateUserProfileSchema = z
       const passwordConfirm = data.passwordConfirm ?? ''
       const anyPasswordFieldNotEmpty =
         oldPassword || password || passwordConfirm
-      const allPasswordFieldsFilled =
-        oldPassword && password && passwordConfirm
+      const allPasswordFieldsFilled = oldPassword && password && passwordConfirm
       return !anyPasswordFieldNotEmpty || allPasswordFieldsFilled
     },
     {

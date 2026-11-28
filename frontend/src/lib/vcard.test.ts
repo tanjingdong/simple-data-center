@@ -1,9 +1,15 @@
+import type { Organization } from '@/schemas/organization-schema'
 import { describe, expect, it } from 'vitest'
 import {
+  buildMixedVCardFile,
+  buildOrgVCard,
+  buildOrgVCardBytes,
   buildVCard,
   buildVCardBytes,
   buildVCardFile,
+  downloadVCard,
   escapeVCardValue,
+  isOrgVCardOverLimit,
   isVCardOverLimit
 } from './vcard'
 
@@ -18,6 +24,10 @@ describe('escapeVCardValue', () => {
 
   it('空字符串返回空字符串', () => {
     expect(escapeVCardValue('')).toBe('')
+  })
+
+  it('CRLF / 裸 CR 规范化为换行转义,不残留原始 CR', () => {
+    expect(escapeVCardValue('a\r\nb\rc')).toBe('a\\nb\\nc')
   })
 })
 
@@ -384,5 +394,186 @@ describe('buildVCardBytes / isVCardOverLimit', () => {
     }
     expect(buildVCardBytes(person)).toHaveLength(2953)
     expect(isVCardOverLimit(person)).toBe(false)
+  })
+})
+
+function makeOrg(overrides: Record<string, unknown> = {}): Organization {
+  return {
+    id: 'orgs00000000001',
+    name: '市第一人民医院',
+    search_text: '市第一人民医院',
+    type: '医疗机构,三甲',
+    importance_level: 4,
+    phone: '010-88886666',
+    email: 'contact@hospital.cn',
+    map: 'https://map.example.com/x',
+    address: '北京市朝阳区xx路1号',
+    notes: '三级甲等',
+    ...overrides
+  } as unknown as Organization
+}
+
+describe('buildOrgVCard', () => {
+  it('全字段输出自指公司卡', () => {
+    expect(buildOrgVCard(makeOrg())).toBe(
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        'UID:orgs00000000001',
+        'N:;市第一人民医院;;;',
+        'FN:市第一人民医院',
+        'ORG:市第一人民医院',
+        'TEL;TYPE=WORK,PREF:010-88886666',
+        'EMAIL;TYPE=INTERNET:contact@hospital.cn',
+        'ADR;TYPE=WORK:;;北京市朝阳区xx路1号;;;;',
+        'URL:https://map.example.com/x',
+        'NOTE:三级甲等',
+        'CATEGORIES:医疗机构,三甲',
+        'X-ABShowAs:COMPANY',
+        'END:VCARD'
+      ].join('\r\n')
+    )
+  })
+
+  it('只有名称时仍输出空电话行与占位邮箱', () => {
+    const vcard = buildOrgVCard(
+      makeOrg({
+        type: '',
+        phone: '',
+        email: '',
+        map: '',
+        address: '',
+        notes: ''
+      })
+    )
+    expect(vcard.split('\r\n')).toEqual([
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:orgs00000000001',
+      'N:;市第一人民医院;;;',
+      'FN:市第一人民医院',
+      'ORG:市第一人民医院',
+      'TEL;TYPE=WORK,PREF:',
+      'EMAIL;TYPE=INTERNET:EMAIL@信息.缺失',
+      'X-ABShowAs:COMPANY',
+      'END:VCARD'
+    ])
+  })
+
+  it('名称中的分号、反斜杠、换行被转义且不切断行结构', () => {
+    const vcard = buildOrgVCard(makeOrg({ name: '甲;乙\\丙\n丁' }))
+    expect(vcard).toContain('N:;甲\\;乙\\\\丙\\n丁;;;')
+    expect(vcard.split('\r\n').filter((l) => l.startsWith('N:'))).toHaveLength(
+      1
+    )
+    expect(
+      vcard.split('\r\n').filter((l) => l.startsWith('ORG:'))
+    ).toHaveLength(1)
+  })
+
+  it('类型按半角/全角逗号拆分,空段被丢弃', () => {
+    expect(buildOrgVCard(makeOrg({ type: '医疗机构，三甲' }))).toContain(
+      '\r\nCATEGORIES:医疗机构,三甲\r\n'
+    )
+    expect(buildOrgVCard(makeOrg({ type: ' 医疗机构 ,  , 三甲 ' }))).toContain(
+      '\r\nCATEGORIES:医疗机构,三甲\r\n'
+    )
+  })
+
+  it('不导出内部评级与 search_text', () => {
+    const vcard = buildOrgVCard(makeOrg({ importance_level: 5 }))
+    expect(vcard).not.toMatch(/^\s*5\s*$/m)
+    expect(vcard).not.toContain('search_text')
+  })
+
+  it('名称为空白时返回空串', () => {
+    expect(buildOrgVCard(makeOrg({ name: '   ' }))).toBe('')
+  })
+
+  it('名称/电话/邮箱首尾空白裁掉后输出', () => {
+    const vcard = buildOrgVCard(
+      makeOrg({
+        name: ' 市第一人民医院 ',
+        phone: ' 010-88886666 ',
+        email: ' contact@hospital.cn '
+      })
+    )
+    expect(vcard).toContain('\r\nN:;市第一人民医院;;;\r\n')
+    expect(vcard).toContain('\r\nFN:市第一人民医院\r\n')
+    expect(vcard).toContain('\r\nORG:市第一人民医院\r\n')
+    expect(vcard).toContain('\r\nTEL;TYPE=WORK,PREF:010-88886666\r\n')
+    expect(vcard).toContain('\r\nEMAIL;TYPE=INTERNET:contact@hospital.cn\r\n')
+  })
+
+  it('电话/邮箱仅含空白时视为缺失:空 TEL 行 + 占位邮箱', () => {
+    const lines = buildOrgVCard(makeOrg({ phone: '   ', email: '   ' })).split(
+      '\r\n'
+    )
+    expect(lines).toContain('TEL;TYPE=WORK,PREF:')
+    expect(lines).toContain('EMAIL;TYPE=INTERNET:EMAIL@信息.缺失')
+  })
+
+  it('NOTE 中的 CRLF / 裸 CR 规范化为 \\n,不切断行结构', () => {
+    const vcard = buildOrgVCard(makeOrg({ notes: '第一行\r\n第二行\r第三行' }))
+    expect(vcard).toContain('\r\nNOTE:第一行\\n第二行\\n第三行\r\n')
+    const noteLines = vcard.split('\r\n').filter((l) => l.startsWith('NOTE:'))
+    expect(noteLines).toHaveLength(1)
+    // NOTE 行内不得残留原始 CR
+    expect(noteLines[0]).not.toContain('\r')
+  })
+
+  it('URL 原样输出(分号不转义),只去掉 CR/LF', () => {
+    const vcard = buildOrgVCard(makeOrg({ map: 'https://map.example.com/a;b' }))
+    expect(vcard).toContain('\r\nURL:https://map.example.com/a;b\r\n')
+    expect(vcard).not.toContain('a\\;b')
+    expect(
+      buildOrgVCard(makeOrg({ map: 'https://map.example.com/x\r\ny' }))
+    ).toContain('\r\nURL:https://map.example.com/xy\r\n')
+  })
+
+  it('备注超长判定超限,正常组织不超限', () => {
+    expect(isOrgVCardOverLimit(makeOrg())).toBe(false)
+    expect(isOrgVCardOverLimit(makeOrg({ notes: 'x'.repeat(3000) }))).toBe(true)
+    expect(buildOrgVCardBytes(makeOrg()).length).toBeGreaterThan(0)
+  })
+})
+
+describe('downloadVCard', () => {
+  it('内容为空(全部记录姓名空白)时返回 false,不触发下载', () => {
+    expect(
+      downloadVCard({
+        persons: [makePerson({ last_name: '', first_name: '' })],
+        orgs: [makeOrg({ name: '  ' })]
+      })
+    ).toBe(false)
+  })
+})
+
+describe('buildMixedVCardFile', () => {
+  it('人员卡在前、组织卡在后', () => {
+    const file = buildMixedVCardFile(
+      [makePerson({ last_name: '张', first_name: '三' })],
+      [makeOrg()],
+      new Map([
+        [
+          'abc123',
+          makePositions({ units: ['甲', '', ''], titles: ['局长', '', ''] })
+        ]
+      ])
+    )
+    const cards = file.split('BEGIN:VCARD').slice(1)
+    expect(cards).toHaveLength(2)
+    expect(cards[0]).toContain('FN:张三')
+    expect(cards[0]).toContain('ORG:甲')
+    expect(cards[1]).toContain('ORG:市第一人民医院')
+  })
+
+  it('空人员卡与空组织卡被过滤', () => {
+    expect(
+      buildMixedVCardFile(
+        [makePerson({ last_name: '', first_name: '' })],
+        [makeOrg({ name: '  ' })]
+      )
+    ).toBe('')
   })
 })

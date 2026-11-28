@@ -1,11 +1,12 @@
 import { Button } from '@/components/ui/button'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { errorToast } from '@/lib/toast'
 import {
-  deleteFile,
-  listFiles,
-  uploadFile
-} from '@/services/api-filestore'
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle
+} from '@/components/ui/card'
+import { errorToast } from '@/lib/toast'
+import { deleteFile, listFiles, uploadFile } from '@/services/api-filestore'
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 
@@ -46,7 +47,9 @@ export default function FilePicker({
         const result = await uploadFile(files[i], visibility)
         uploadedIds.push(result.id)
       }
-      const newIds = multiple ? [...value, ...uploadedIds] : [uploadedIds[uploadedIds.length - 1]]
+      const newIds = multiple
+        ? [...value, ...uploadedIds]
+        : [uploadedIds[uploadedIds.length - 1]]
       onChange?.(newIds)
       refetchFiles()
     } catch (err) {
@@ -93,9 +96,9 @@ export default function FilePicker({
             type='file'
             accept={accept}
             multiple={multiple}
-            onChange={handleUpload}
             className='hidden'
             id='file-picker-upload'
+            onChange={handleUpload}
           />
           <Button
             variant='outline'
@@ -133,7 +136,7 @@ export default function FilePicker({
                     <Button
                       variant='ghost'
                       size='sm'
-                      className='size-6 p-0 text-destructive'
+                      className='text-destructive size-6 p-0'
                       onClick={(e) => handleDelete(file.id, e)}>
                       ×
                     </Button>

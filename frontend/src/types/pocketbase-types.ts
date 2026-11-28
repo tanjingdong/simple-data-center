@@ -112,7 +112,12 @@ export type GtdItemsRecord = {
   thing: string
   note?: string
   type:
-    'todo' | 'project' | 'milestone' | 'tracking' | 'handover' | 'accumulating'
+    | 'todo'
+    | 'project'
+    | 'milestone'
+    | 'tracking'
+    | 'handover'
+    | 'accumulating'
   /** 生效日期(yyyy-MM-dd) */
   schedule_on: string
   /** 硬时间(yyyy-MM-dd HH:mm),可空 */

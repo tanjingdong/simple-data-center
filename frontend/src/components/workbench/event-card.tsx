@@ -2,13 +2,10 @@ import { Button } from '@/components/ui/button'
 import { splitSummary, type EventToken } from '@/lib/event-tokens'
 import { Event } from '@/schemas/event-schema'
 import {
-  personsQueryOptions,
-  emptyPersonFilters
-} from '@/services/api-persons'
-import {
-  organizationsQueryOptions,
-  emptyOrganizationFilters
+  emptyOrganizationFilters,
+  organizationsQueryOptions
 } from '@/services/api-organizations'
+import { emptyPersonFilters, personsQueryOptions } from '@/services/api-persons'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { EventTypeBadge } from './event-type-badge'
@@ -78,8 +75,7 @@ export default function EventCard({
               variant='ghost'
               size='icon'
               aria-label='编辑'
-              onClick={onEdit}
-            >
+              onClick={onEdit}>
               <PencilIcon className='size-4' />
             </Button>
           )}
@@ -88,8 +84,7 @@ export default function EventCard({
               variant='ghost'
               size='icon'
               aria-label='删除'
-              onClick={onDelete}
-            >
+              onClick={onDelete}>
               <Trash2Icon className='size-4' />
             </Button>
           )}

@@ -124,8 +124,8 @@ export default function UsertokenToolPage() {
         <div className='mt-4 flex items-center gap-3'>
           <Switch
             checked={enabledDraft}
-            onCheckedChange={setEnabledOverride}
             disabled={saveConfigMutation.isPending}
+            onCheckedChange={setEnabledOverride}
           />
           <span className='text-sm'>{enabledDraft ? '已启用' : '已关闭'}</span>
         </div>
@@ -134,8 +134,8 @@ export default function UsertokenToolPage() {
         </p>
         <Button
           className='mt-4 w-fit'
-          onClick={() => saveConfigMutation.mutate()}
-          disabled={saveConfigMutation.isPending}>
+          disabled={saveConfigMutation.isPending}
+          onClick={() => saveConfigMutation.mutate()}>
           保存开关
         </Button>
       </div>
@@ -151,8 +151,8 @@ export default function UsertokenToolPage() {
           }}>
           <Input
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
             placeholder='按邮箱或用户名搜索'
+            onChange={(e) => setSearchInput(e.target.value)}
           />
           <Button type='submit' variant='secondary'>
             搜索

@@ -34,7 +34,8 @@ function PlausibleProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   return (
-    <PlausibleContext value={{ trackEvent: plausible?.trackEvent ?? noopTrackEvent }}>
+    <PlausibleContext
+      value={{ trackEvent: plausible?.trackEvent ?? noopTrackEvent }}>
       {children}
     </PlausibleContext>
   )

@@ -1,4 +1,8 @@
-import { formatToken, splitSummary, type ParticipantKind } from '@/lib/event-tokens'
+import {
+  formatToken,
+  splitSummary,
+  type ParticipantKind
+} from '@/lib/event-tokens'
 
 // MentionEditor 的序列化/反序列化纯函数(无 React/Tiptap 依赖,可单测)。
 // token 格式 [[p:id|名]] / [[o:id|名]] 与 event-tokens 对称。

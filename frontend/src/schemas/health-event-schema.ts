@@ -30,13 +30,15 @@ export const healthEventFormSchema = z.object({
 })
 export type HealthEventFormFields = z.infer<typeof healthEventFormSchema>
 
-
 // 响应解析 schema:PocketBase 序列化 → UI 格式
 // (null → ''、时间戳 → 'yyyy-MM-dd' 取前 10 位、数组字段兜底为空数组)
 export const healthEventResponseSchema = z.object({
   id: pbIdSchema,
   person: z.string(),
-  happen_at: z.string().catch('').transform((v) => v.slice(0, 10)),
+  happen_at: z
+    .string()
+    .catch('')
+    .transform((v) => v.slice(0, 10)),
   event_type: z.string().catch(''),
   item: z.string().catch(''),
   department: z.string().catch(''),

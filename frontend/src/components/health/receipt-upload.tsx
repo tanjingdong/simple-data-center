@@ -86,9 +86,9 @@ export default function ReceiptUpload({
       </div>
       <input
         ref={inputRef}
+        multiple
         type='file'
         accept={accept}
-        multiple
         className='hidden'
         onChange={(e) => {
           void handleAdd(e.target.files)

@@ -1,5 +1,3 @@
-import { CheckIcon, ChevronsUpDownIcon } from 'lucide-react'
-import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -9,8 +7,14 @@ import {
   CommandItem,
   CommandList
 } from '@/components/ui/command'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger
+} from '@/components/ui/popover'
 import { cn } from '@/lib/shadcn'
+import { CheckIcon, ChevronsUpDownIcon } from 'lucide-react'
+import * as React from 'react'
 
 // 人筛选下拉:从事件历史值中点选(「全部」+ 各人名)
 export default function PersonSelect({
@@ -48,7 +52,10 @@ export default function PersonSelect({
                   setOpen(false)
                 }}>
                 <CheckIcon
-                  className={cn('mr-2 size-4', value === '' ? 'opacity-100' : 'opacity-0')}
+                  className={cn(
+                    'mr-2 size-4',
+                    value === '' ? 'opacity-100' : 'opacity-0'
+                  )}
                 />
                 全部
               </CommandItem>
@@ -61,7 +68,10 @@ export default function PersonSelect({
                     setOpen(false)
                   }}>
                   <CheckIcon
-                    className={cn('mr-2 size-4', value === name ? 'opacity-100' : 'opacity-0')}
+                    className={cn(
+                      'mr-2 size-4',
+                      value === name ? 'opacity-100' : 'opacity-0'
+                    )}
                   />
                   {name}
                 </CommandItem>

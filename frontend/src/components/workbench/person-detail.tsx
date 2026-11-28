@@ -31,8 +31,8 @@ import PersonEventsTab from './person-events-tab'
 import PersonForm from './person-form'
 import PersonNetworkTab from './person-network-tab'
 import PersonOverview from './person-overview'
-import PersonQrDialog from './person-qr-dialog'
 import { SimpleTabs } from './simple-tabs'
+import VCardQrDialog from './vcard-qr-dialog'
 
 // 派生缺省值:该人没有任职事件时回落空位次,概况六行按「空值占位」处理(显示「—」)
 const EMPTY_POSITIONS: PositionSlots = {
@@ -113,9 +113,12 @@ export default function PersonDetail({
 
   if (showQr) {
     return (
-      <PersonQrDialog
-        person={person}
-        positions={positions}
+      <VCardQrDialog
+        title='通讯录二维码'
+        name={`${person.last_name}${person.first_name}`}
+        vcard={buildVCard(person, positions)}
+        hint='用手机相机或微信扫码即可添加联系人'
+        overLimitText='联系人信息过多,超出二维码容量上限'
         onClose={() => setShowQr(false)}
       />
     )

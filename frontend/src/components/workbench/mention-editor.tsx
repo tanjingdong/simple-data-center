@@ -275,8 +275,8 @@ export default function MentionEditor({
                 <li key={`${c.kind}:${c.id}`}>
                   <button
                     type='button'
-                    onClick={() => insertMention(c)}
-                    className='hover:bg-accent flex w-full min-w-0 items-center gap-1.5 rounded-sm px-2 py-1.5 text-left'>
+                    className='hover:bg-accent flex w-full min-w-0 items-center gap-1.5 rounded-sm px-2 py-1.5 text-left'
+                    onClick={() => insertMention(c)}>
                     <span className='text-muted-foreground shrink-0 text-xs'>
                       {c.kind === 'p' ? '人' : '组'}
                     </span>

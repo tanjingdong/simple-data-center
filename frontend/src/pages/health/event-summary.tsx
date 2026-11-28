@@ -1,6 +1,3 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { CopyIcon, PrinterIcon } from 'lucide-react'
 import EventSummaryCard from '@/components/health/event-summary-card'
 import PersonSelect from '@/components/health/person-select'
 import { Button } from '@/components/ui/button'
@@ -16,6 +13,9 @@ import {
   healthEventsQueryOptions,
   personOptionsOf
 } from '@/services/api-health-events'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { CopyIcon, PrinterIcon } from 'lucide-react'
 import { z } from 'zod/v4'
 
 // 归集页检索参数(URL 驱动,便于医生保存/分享链接)
@@ -46,7 +46,9 @@ export default function EventSummaryPage() {
     to: search.to
   }).sort((a, b) => (a.happen_at < b.happen_at ? -1 : 1))
 
-  const institutions = [...new Set(visible.map((e) => e.institution).filter(Boolean))].sort()
+  const institutions = [
+    ...new Set(visible.map((e) => e.institution).filter(Boolean))
+  ].sort()
   // 链接解析集合用全量,避免筛选排除导致的误报
   const eventsById = new Map(allEvents.map((e) => [e.id, e]))
 
@@ -63,7 +65,7 @@ export default function EventSummaryPage() {
     <main className='mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-6'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h1 className='text-xl font-bold'>健康归集</h1>
-        <div className='print:hidden flex gap-2'>
+        <div className='flex gap-2 print:hidden'>
           <Button variant='outline' size='sm' onClick={copySummary}>
             <CopyIcon className='size-4' /> 复制全文
           </Button>
@@ -77,7 +79,7 @@ export default function EventSummaryPage() {
       </div>
 
       {/* 参数区(打印时隐藏) */}
-      <div className='print:hidden grid grid-cols-1 gap-3 rounded-lg border p-3 md:grid-cols-2'>
+      <div className='grid grid-cols-1 gap-3 rounded-lg border p-3 md:grid-cols-2 print:hidden'>
         <div className='space-y-1'>
           <Label>人(必选)</Label>
           <PersonSelect
@@ -122,19 +124,30 @@ export default function EventSummaryPage() {
               {search.from || search.to
                 ? ` · ${search.from || '…'} 至 ${search.to || '…'}`
                 : ' · 全部时间'}
-              {search.departments.length ? ` · 科属:${search.departments.join('/')}` : ''}
+              {search.departments.length
+                ? ` · 科属:${search.departments.join('/')}`
+                : ''}
             </p>
             <p className='text-muted-foreground'>
-              共 {visible.length} 条事件 · 涉及机构:{institutions.join('、') || '—'}
+              共 {visible.length} 条事件 · 涉及机构:
+              {institutions.join('、') || '—'}
             </p>
           </div>
 
           {visible.length === 0 ? (
-            <p className='text-muted-foreground py-12 text-center'>该条件下暂无事件。</p>
+            <p className='text-muted-foreground py-12 text-center'>
+              该条件下暂无事件。
+            </p>
           ) : (
             <div className='space-y-2'>
               {visible.map((e) => (
-                <EventSummaryCard key={e.id} event={e} eventsById={eventsById} depth={0} visited={new Set()} />
+                <EventSummaryCard
+                  key={e.id}
+                  event={e}
+                  eventsById={eventsById}
+                  depth={0}
+                  visited={new Set()}
+                />
               ))}
             </div>
           )}
