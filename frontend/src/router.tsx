@@ -21,7 +21,6 @@ import AdminLayout from './pages/admin/admin-layout'
 import { adminTools } from './pages/admin/admin-tools'
 import ForgotPasswordPage from './pages/auth/forgot-password'
 import LoginPage from './pages/auth/login'
-import RegisterPage from './pages/auth/register'
 import ResetPasswordPage from './pages/auth/reset-password'
 import VerifyEmailPage from './pages/auth/verify-email'
 import CenterPage from './pages/center'
@@ -124,17 +123,6 @@ const loginRoute = createRoute({
     if (checkUserIsLoggedIn() && !checkEmailIsVerified())
       throw redirect({ to: '/verify-email' })
     return { getTitle: () => '登录' }
-  }
-})
-
-const registerRoute = createRoute({
-  getParentRoute: () => authRoute,
-  path: 'register',
-  component: RegisterPage,
-  beforeLoad: () => {
-    if (checkUserIsLoggedIn() && !checkEmailIsVerified())
-      throw redirect({ to: '/verify-email' })
-    return { getTitle: () => '注册' }
   }
 })
 
@@ -241,6 +229,12 @@ const adminToolRoutes = [
     path: 'usertoken',
     component: adminTools[3].component,
     beforeLoad: () => ({ getTitle: () => adminTools[3].label })
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: 'users-roles',
+    component: adminTools[4].component,
+    beforeLoad: () => ({ getTitle: () => adminTools[4].label })
   })
 ]
 
@@ -258,7 +252,6 @@ const routeTree = rootRoute.addChildren([
   privacyPolicyRoute,
   authRoute.addChildren([
     loginRoute,
-    registerRoute,
     verifyEmailRoute,
     forgotPasswordRoute,
     resetPasswordRoute

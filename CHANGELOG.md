@@ -1,5 +1,28 @@
 # Changelog
 
+## V0.8.0
+
+### **角色与账号管理**
+- 新增 `roles` 集合(名称 / code / 是否内建)，服务启动时幂等补插内建角色「登录用户」(`member`)；所有用户自动持有 `member`，不可取消。
+- `users` 新增 `role_codes`(JSON 字符串数组)，管理端可叠加自定义角色；存量用户在启动时自动回填，回填前检查字段是否存在，schema 未导入时只告警、不写库。
+- 管理工具新增「用户与角色」页：创建用户(自动置为已验证)、指派 / 取消自定义角色、新建 / 改名 / 删除角色；内建角色不可改删，仍被用户持有的角色不可删。管理端使用 superuser 客户端，不新增后端路由。
+- 关闭公开注册：`users.createRule` 置空，前端移除 `/register` 路由与首页 / 登录页入口；账号一律由管理员创建，初始密码线下告知。
+- 防护：普通用户不能修改自己的 `role_codes`(403)；任何保存路径都会把 `member` 补回，superuser 也无法移除。
+
+### **权限判定基础设施**
+- 新增 `backend/authz` 包：权限注册表 `RegisterRolePermissions`、判定 `Authorize`、路由中间件 `RequirePermission`。
+- 权限只能由代码注册，管理界面不可编辑；未登录用户恒拒绝，superuser 由中间件放行；未注册的 role code 在判定时忽略。
+- 业务侧在启动时注册自己的权限键(如 `contacts.read`)并挂载中间件即可，基座不预设业务权限。
+
+### **开发工具**
+- 新增 Windows 版脚本 `dev_tools/build.ps1` / `start.ps1` / `stop.ps1` / `restart.ps1`，与既有 `.sh` 脚本一一对应：菜单式跨平台编译并按版本归档到 `release/`、后台启动(日志分写 `server.log` / `server.err.log`，PID 写入 `.simple-data-center.pid`)、停止与重启。
+- `build.ps1` 自动读取 `package.json` 版本号；Go 1.26+ 下自动设置 `GOEXPERIMENT=none`，并拒绝在服务运行时覆盖可执行文件。
+
+### **升级提示(必须执行)**
+1. 备份 `db/`，在 `/_/` → Settings → Import collections 导入 `backend/pb_schema.json`(新增 `roles` 集合与 `users.role_codes`，并把 `users.createRule` 置空)。
+2. Go 1.26+ 默认启用 `encoding/json` v2，与 PocketBase v0.39.4 的集合解码不兼容(导入 / 编辑集合时服务端无限递归崩溃)。必须在**编译时**设置 `GOEXPERIMENT=none`；`dev_tools/build.sh` 已自动处理，`go run` / `docker build` / 自建脚本需自行设置。对已构建的二进制无效，需重新构建。
+3. 导入后重启，确认 `roles` 中出现「登录用户」、既有用户都带 `member`，再访问 `/admin/users-roles` 创建账号。
+
 ## V0.7.5
 
 ### **用户 API 令牌(用户key授权)**

@@ -3,12 +3,14 @@ import {
   KeyRoundIcon,
   LinkIcon,
   NetworkIcon,
+  UsersIcon,
   type LucideIcon
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import FilestoreToolPage from './filestore-tool'
 import FrpcToolPage from './frpc-tool'
 import LinksToolPage from './links-tool'
+import UsersRolesToolPage from './users-roles-tool'
 import UsertokenToolPage from './usertoken-tool'
 
 export interface AdminTool {
@@ -50,5 +52,12 @@ export const adminTools = [
     icon: KeyRoundIcon,
     path: '/admin/usertoken',
     component: UsertokenToolPage
+  },
+  {
+    id: 'users-roles',
+    label: '用户与角色',
+    icon: UsersIcon,
+    path: '/admin/users-roles',
+    component: UsersRolesToolPage
   }
 ] as const satisfies readonly AdminTool[]

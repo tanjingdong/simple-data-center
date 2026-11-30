@@ -6,12 +6,10 @@ import useAuth from '@/hooks/use-auth'
 import { useThrottle } from '@/hooks/use-throttle'
 import { LoginFields, loginSchema } from '@/schemas/auth-schema'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Link } from '@tanstack/react-router'
 import {
   BookOpenIcon,
   ChevronDownIcon,
-  LogInIcon,
-  UserPlusIcon
+  LogInIcon
 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 
@@ -58,17 +56,6 @@ export default function HomePage() {
             </Button>
           </form>
         </Form>
-        <div className='mt-3 border-t pt-3'>
-          <p className='text-muted-foreground mb-2 text-center text-sm'>
-            还没有账号?
-          </p>
-          <Button asChild variant='secondary' className='w-full'>
-            <Link to='/register'>
-              <UserPlusIcon className='size-4' />
-              注册用户
-            </Link>
-          </Button>
-        </div>
       </section>
 
       <section className='w-full space-y-4'>
