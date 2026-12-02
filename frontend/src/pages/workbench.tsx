@@ -27,6 +27,7 @@ import {
 } from '@/services/api-persons'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { ChevronLeftIcon, SearchIcon } from 'lucide-react'
+import { ClientResponseError } from 'pocketbase'
 import { useState } from 'react'
 
 export type WorkbenchTarget = {
@@ -42,6 +43,15 @@ interface AppliedSearch {
   query: string
   personFilters: PersonFilters
   orgFilters: OrganizationFilters
+}
+
+// 详情接口对「不存在」与「无权查看」统一返回 404(部分路径 403):
+// 用同一句模糊提示,不泄漏记录是否存在,也不影响深链返回列表的恢复能力。
+function isInvisibleTargetError(error: unknown): boolean {
+  return (
+    error instanceof ClientResponseError &&
+    (error.status === 404 || error.status === 403)
+  )
 }
 
 export default function WorkbenchPage() {
@@ -217,7 +227,9 @@ export default function WorkbenchPage() {
       // 避免整页落到全局错误页(新标签页里返回按钮往往是 no-op)
       <div className='flex flex-col items-center gap-3 py-16 text-center'>
         <p className='text-muted-foreground text-sm'>
-          该联系人不存在或已被删除。
+          {isInvisibleTargetError(targetPerson.error)
+            ? '无权查看或已删除。'
+            : '联系人加载失败，请稍后重试。'}
         </p>
         <Button variant='outline' size='sm' onClick={clearTarget}>
           返回列表
@@ -236,7 +248,9 @@ export default function WorkbenchPage() {
       // 避免整页落到全局错误页(与上面的联系人分支对称)
       <div className='flex flex-col items-center gap-3 py-16 text-center'>
         <p className='text-muted-foreground text-sm'>
-          该组织不存在或已被删除。
+          {isInvisibleTargetError(targetOrg.error)
+            ? '无权查看或已删除。'
+            : '组织加载失败，请稍后重试。'}
         </p>
         <Button variant='outline' size='sm' onClick={clearTarget}>
           返回列表

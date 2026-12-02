@@ -13,6 +13,9 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/s-petr/longhabit/authz"
 )
 
 // mergeKind 标识参与合并的 PIM 集合。
@@ -355,19 +358,25 @@ type mergeFieldPreview struct {
 	Rule   string `json:"rule"`
 }
 
-// mergePreview 是 POST /api/pim/merge/preview 的响应体。
+// mergePreview 是 POST /api/social/merge/preview 的响应体。
 type mergePreview struct {
 	Kind              mergeKind `json:"kind"`
 	SurvivorID        string    `json:"survivorId"`
 	SurvivorIsEditing bool      `json:"survivorIsEditing"`
 	DeletedID         string    `json:"deletedId"`
 	// 创建时间(RFC3339)供前端在对话框里展示「保留哪条(创建时间)、删除哪条」
-	SurvivorCreated string              `json:"survivorCreated"`
-	DeletedCreated  string              `json:"deletedCreated"`
-	Fields          []mergeFieldPreview `json:"fields"`
+	SurvivorCreated string `json:"survivorCreated"`
+	DeletedCreated  string `json:"deletedCreated"`
+	// 保留者的结果归属:合并只改字段,不改变 owner/visibility,前端据此展示合并后归谁所有。
+	// survivorOwnerName 是 owner 的显示名(与列表/详情同口径:name 优先,空则 email);
+	// owner 为空(如超管创建)或 owner 用户已删除时为空串。
+	SurvivorOwner      string              `json:"survivorOwner"`
+	SurvivorOwnerName  string              `json:"survivorOwnerName"`
+	SurvivorVisibility string              `json:"survivorVisibility"`
+	Fields             []mergeFieldPreview `json:"fields"`
 }
 
-// mergeCommitResponse 是 POST /api/pim/merge 的响应体。
+// mergeCommitResponse 是 POST /api/social/merge 的响应体。
 type mergeCommitResponse struct {
 	SurvivorID string `json:"survivorId"`
 }
@@ -398,11 +407,14 @@ func mergeCollection(kind mergeKind) string {
 	return "persons"
 }
 
-// validateMergeRequest 校验 kind、两个 id、记录存在与姓名/名称相等,
-// 返回编辑侧(A)与对方(B)记录。
-// 姓名的「相等」取 A 的请求值(用户可能刚改名还没保存)与 B 的数据库值比较;
-// A 的数据库旧值只用于比较 created 定保留者。
-func validateMergeRequest(base core.App, req mergeRequest) (*core.Record, *core.Record, error) {
+// loadMergeRecords 校验 kind 与两个 id 的形状并加载记录,返回编辑侧(A)与对方(B)。
+// 不含姓名/名称业务规则:姓名/名称校验在鉴权之后执行,避免向无权用户泄漏两条记录的
+// 姓名是否匹配。
+//
+// 顺序注意:记录存在性在鉴权之前判断,id 不存在会先得到 400(而不是 403)。
+// 因此已认证成员理论上可通过 400/403 差异区分「记录不存在」与「存在但无权」;
+// 但 id 是 15 位随机串,按 id 猜测他人私有记录不可行,实际风险很低。
+func loadMergeRecords(base core.App, req mergeRequest) (*core.Record, *core.Record, error) {
 	if _, err := mergeFieldSpecs(req.Kind); err != nil {
 		return nil, nil, badMergeRequest("%v", err)
 	}
@@ -434,6 +446,19 @@ func validateMergeRequest(base core.App, req mergeRequest) (*core.Record, *core.
 		return nil, nil, fmt.Errorf("加载要合并的记录失败(%s): %w", req.OtherID, err)
 	}
 
+	return editing, other, nil
+}
+
+// validateMergeRequest 校验 kind、两个 id、记录存在与姓名/名称相等,
+// 返回编辑侧(A)与对方(B)记录。
+// 姓名的「相等」取 A 的请求值(用户可能刚改名还没保存)与 B 的数据库值比较;
+// A 的数据库旧值只用于比较 created 定保留者。
+func validateMergeRequest(base core.App, req mergeRequest) (*core.Record, *core.Record, error) {
+	editing, other, err := loadMergeRecords(base, req)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	switch req.Kind {
 	case mergeKindPersons:
 		aLast := formString(req.Fields, "last_name")
@@ -456,6 +481,50 @@ func validateMergeRequest(base core.App, req mergeRequest) (*core.Record, *core.
 	}
 
 	return editing, other, nil
+}
+
+// mergeViewer 取当前请求的访问主体:superuser 时 uid 为空(记录级权限由
+// superuser 标记直接放行),否则为已登录用户 id;未登录时两者都为空。
+func mergeViewer(re *core.RequestEvent) (uid string, superuser bool) {
+	if re.HasSuperuserAuth() {
+		return "", true
+	}
+	if re.Auth != nil {
+		return re.Auth.Id, false
+	}
+	return "", false
+}
+
+// authorizeMergeRecords 校验调用方对参与合并的两条记录是否都有编辑权
+// (canEditRecord:superuser 与 owner 恒可改,public 所有人可改;share/private
+// 非 owner 不可改)。任一条不可编辑即返回 403 *router.ApiError。
+// 所有 /api/social 接口都要求登录:即使两条记录都是 public(匿名在 canEditRecord
+// 下也可改),匿名调用也不得合并,这里是路由中间件之外的第二道保险。
+func (app *application) authorizeMergeRecords(a, b *core.Record, uid string, superuser bool) error {
+	if !superuser && strings.TrimSpace(uid) == "" {
+		return apis.NewForbiddenError("需要登录后才能合并记录", nil)
+	}
+	if a == nil || b == nil ||
+		!canEditRecord(a, uid, superuser) || !canEditRecord(b, uid, superuser) {
+		return apis.NewForbiddenError("无权合并这两条记录:需要同时拥有两条记录的编辑权限", nil)
+	}
+	return nil
+}
+
+// authorizeMergeRequest 先加载两条记录并校验调用方的编辑权,再让调用方继续
+// 走姓名/名称等业务校验:无权用户不会通过 400/403 差异探测两条 private 记录的
+// 姓名是否匹配。
+//
+// 注意:记录存在性由 loadMergeRecords 在鉴权之前判断,不存在会先得到 400,
+// 所以「记录是否存在」理论上可从 400/403 区分(姓名匹配不会泄漏);
+// 15 位随机 id 使按 id 枚举不可行,实际风险很低。不要据此声称完全不可探测。
+func (app *application) authorizeMergeRequest(base core.App, re *core.RequestEvent, req mergeRequest) error {
+	editing, other, err := loadMergeRecords(base, req)
+	if err != nil {
+		return err
+	}
+	uid, superuser := mergeViewer(re)
+	return app.authorizeMergeRecords(editing, other, uid, superuser)
 }
 
 // createdTimestamp 把记录的 created 转成 RFC3339 字符串供前端格式化展示;
@@ -514,8 +583,19 @@ func (app *application) buildMergePreview(base core.App, req mergeRequest) (merg
 		DeletedID:         loser.Id,
 		SurvivorCreated:   createdTimestamp(survivor),
 		DeletedCreated:    createdTimestamp(loser),
-		Fields:            fields,
+		// 保留者维持自己原有的归属,不从被删者继承。
+		SurvivorOwner:      survivor.GetString("owner"),
+		SurvivorOwnerName:  app.survivorOwnerName(survivor),
+		SurvivorVisibility: effectiveVisibility(survivor),
+		Fields:             fields,
 	}, nil
+}
+
+// survivorOwnerName 解析保留者 owner 的显示名:复用 ownerName 的单条查询口径
+// (users.name 优先,空则 email),owner 为空/用户已删除时返回空串。
+// 预览只有一条记录,不走 ownerNames 的全量 users 批量查询。
+func (app *application) survivorOwnerName(survivor *core.Record) string {
+	return app.ownerName(survivor.GetString("owner"))
 }
 
 // commitMerge 在事务内预演合并并落库,返回保留者 id。
@@ -610,47 +690,60 @@ func bindMergeRequest(re *core.RequestEvent) (mergeRequest, error) {
 	return req, nil
 }
 
-// mergeRouteError 把内部错误映射为 HTTP 响应:请求类错误 400,其余 500。
-// 500 只返回通用中文提示,真实错误(可能含 SQL/驱动文本)写入服务端日志。
+// mergeRouteError 把内部错误映射为 HTTP 响应:请求类错误 400,记录级鉴权 403,
+// 其余 500。500 只返回通用中文提示,真实错误(可能含 SQL/驱动文本)写入服务端日志。
 func (app *application) mergeRouteError(err error) error {
 	var bad *mergeBadRequestError
 	if errors.As(err, &bad) {
 		return apis.NewBadRequestError(bad.message, nil)
+	}
+	// authorizeMergeRecords 已构造好带状态码的 API 错误(403),原样透出。
+	var apiErr *router.ApiError
+	if errors.As(err, &apiErr) {
+		return apiErr
 	}
 	app.pb.Logger().Error("合并接口内部错误", "error", err.Error())
 	return apis.NewInternalServerError("合并失败,请稍后重试", nil)
 }
 
 // setupPimMergeRoutes 注册合并接口:
-//  1. POST /api/pim/merge/preview —— 只读预览(保留者、逐字段结果);
-//  2. POST /api/pim/merge —— 事务内执行合并,返回保留者 id。
+//  1. POST /api/social/merge/preview —— 只读预览(保留者、逐字段结果、结果归属);
+//  2. POST /api/social/merge —— 事务内执行合并,返回保留者 id。
 //
-// 权限与 PIM 现有集合规则一致:不要求登录态(现有 API 本就可公开增删改)。
+// 权限:两个接口都挂 authz.RequirePermission("social.write",未登录 401、
+// 无权限 403);进入 handler 后再要求调用方对两条记录都有 canEditRecord 编辑权
+// (owner、superuser 或 public),否则 403。合并结果保留保留者原有的 owner/visibility。
 func (app *application) setupPimMergeRoutes() {
 	app.pb.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		se.Router.POST("/api/pim/merge/preview", func(re *core.RequestEvent) error {
+		se.Router.POST("/api/social/merge/preview", func(re *core.RequestEvent) error {
 			req, err := bindMergeRequest(re)
 			if err != nil {
 				return err
+			}
+			if err := app.authorizeMergeRequest(re.App, re, req); err != nil {
+				return app.mergeRouteError(err)
 			}
 			preview, err := app.buildMergePreview(re.App, req)
 			if err != nil {
 				return app.mergeRouteError(err)
 			}
 			return re.JSON(http.StatusOK, preview)
-		})
+		}).Bind(authz.RequirePermission("social.write"))
 
-		se.Router.POST("/api/pim/merge", func(re *core.RequestEvent) error {
+		se.Router.POST("/api/social/merge", func(re *core.RequestEvent) error {
 			req, err := bindMergeRequest(re)
 			if err != nil {
 				return err
+			}
+			if err := app.authorizeMergeRequest(re.App, re, req); err != nil {
+				return app.mergeRouteError(err)
 			}
 			survivorID, err := app.commitMerge(re.App, req)
 			if err != nil {
 				return app.mergeRouteError(err)
 			}
 			return re.JSON(http.StatusOK, mergeCommitResponse{SurvivorID: survivorID})
-		})
+		}).Bind(authz.RequirePermission("social.write"))
 
 		return se.Next()
 	})

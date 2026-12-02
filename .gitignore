@@ -12,31 +12,22 @@ release/
 CLAUDE.md
 server.log
 
-# 本地联系人笔记(指向个人 Obsidian 库的 junction,不入库)
-resource/联系人信息/
-
-# 本地工具与权限修复备份,不入库
-.dsh/
-acl-recovery/
-
 # Compiled binary
 longhabit
 longhabit*.exe
 simple-data-center
+tans-pim
 simple-data-center.exe
-tans-pim
-
-tans-pim
-tans-pim*.exe
-
-# Build output & server log
-release/
-server.log
-server.err.log
-.simple-data-center.pid
 
 # Database
 db
 
 # Ignore NPM package-lock.json
 package-lock.json
+# 临时调试脚本(含真实联系人数据),不入库
+dev_tools/qr-test*
+
+# 运行期文件与本地备份,不入库
+server.err.log
+.simple-data-center.pid
+db-broken-*/

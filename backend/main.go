@@ -37,6 +37,8 @@ func main() {
 
 	app.mountFs()
 	app.setupAuthHooks()
+	app.setupAuthz()
+	app.setupSocialRoutes()
 	app.setupPimHooks()
 	app.setupPimMergeRoutes()
 	app.setupHealthHooks()

@@ -88,14 +88,38 @@ export const personResponseSchema = z.object({
   children_info: z.string().catch(''),
   taboo: z.string().catch(''),
   concern: z.string().catch(''),
-  trust_level: z.number().catch(0)
+  trust_level: z.number().catch(0),
+  // 权限/审计字段:旧响应/旧夹具可能缺失,用 .catch() 补默认值以便过渡期解析。
+  // access 的 'share' 兜底只服务旧数据(R10):迁移到 /api/social 后服务端必然下发 access,
+  // 届时不应再依赖该兜底去判定编辑权。
+  owner: z.string().catch(''),
+  visibility: z.enum(['private', 'share', 'public']).catch('private'),
+  access: z.enum(['own', 'share', 'public']).catch('share'),
+  ownerName: z.string().catch(''),
+  updated: z.string().catch('')
 })
 
-// UI 使用的数据层类型:来自响应解析 schema(而非严格表单 schema)
-export type Person = z.infer<typeof personResponseSchema>
+// UI 使用的数据层类型:来自响应解析 schema(而非严格表单 schema)。
+// 权限字段在类型上保持可选:解析时已由 .catch() 补齐,但既有代码/夹具里的
+// Person 字面量不必被迫补齐这几个字段(新客户端用 PersonWithAccess 收紧)。
+type PersonResponse = z.infer<typeof personResponseSchema>
+export type Person = Omit<
+  PersonResponse,
+  'owner' | 'visibility' | 'access' | 'ownerName' | 'updated'
+> &
+  Partial<
+    Pick<
+      PersonResponse,
+      'owner' | 'visibility' | 'access' | 'ownerName' | 'updated'
+    >
+  >
 
-// 新建/编辑共用的提交字段(不含系统字段;relation 字段以空串表示未选)
-export const personFormSchema = personSchema.omit({ id: true })
+// 新建/编辑共用的提交字段(不含系统字段;relation 字段以空串表示未选)。
+// visibility 只进表单 schema(响应 schema 已单独解析),默认 private(最小可见性);
+// 服务端只允许 owner 修改可见性,非 owner 提交相同值时放行。
+export const personFormSchema = personSchema.omit({ id: true }).extend({
+  visibility: z.enum(['private', 'share', 'public']).default('private')
+})
 export type PersonFormFields = z.infer<typeof personFormSchema>
 
 // 信任评级选项(1-5 星)

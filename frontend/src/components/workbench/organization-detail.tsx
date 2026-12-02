@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { canEditAccess } from '@/lib/social-access'
 import { errorToast, successToast } from '@/lib/toast'
 import { buildOrgVCard } from '@/lib/vcard'
 import {
@@ -12,6 +13,8 @@ import {
 } from '@tanstack/react-query'
 import { PencilIcon, PlusIcon, QrCodeIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
+import AccessBadge from './access-badge'
+import AccessBanner from './access-banner'
 import EventFormDialog from './event-form-dialog'
 import OrganizationEventsTab from './organization-events-tab'
 import OrganizationForm from './organization-form'
@@ -42,6 +45,8 @@ export default function OrganizationDetail({
   const [showQr, setShowQr] = useState(false)
   const [eventOpen, setEventOpen] = useState(false)
   const queryClient = useQueryClient()
+  // 只有 own/public 记录可编辑/删除;share 为共享只读,隐藏写入口(后端仍会 403 兜底)。
+  const canEdit = canEditAccess(organization.access)
 
   const deleteMutation = useMutation({
     mutationFn: deleteOrganization,
@@ -86,7 +91,10 @@ export default function OrganizationDetail({
     <div className='flex h-full flex-col gap-3 p-2'>
       {/* 窄屏放不下时按钮组整体换行,避免挤压组织名称标题 */}
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h1 className='text-xl font-bold'>{organization.name}</h1>
+        <div className='flex min-w-0 items-center gap-2'>
+          <h1 className='text-xl font-bold'>{organization.name}</h1>
+          <AccessBadge access={organization.access} />
+        </div>
         <div className='flex items-center gap-2'>
           <Button
             variant='outline'
@@ -97,25 +105,38 @@ export default function OrganizationDetail({
           <Button variant='outline' size='sm' onClick={() => setShowQr(true)}>
             <QrCodeIcon className='size-4' /> 二维码
           </Button>
-          <Button variant='outline' size='sm' onClick={() => setEditing(true)}>
-            <PencilIcon className='size-4' /> 编辑
-          </Button>
-          <Button
-            variant='destructive'
-            size='sm'
-            onClick={() => {
-              if (
-                confirm(
-                  `确定删除「${organization.name}」?引用该组织的事件将保留(参与方显示为已删除)。此操作不可撤销。`
-                )
-              ) {
-                deleteMutation.mutate(organization.id)
-              }
-            }}>
-            <Trash2Icon className='size-4' /> 删除
-          </Button>
+          {canEdit && (
+            <>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setEditing(true)}>
+                <PencilIcon className='size-4' /> 编辑
+              </Button>
+              <Button
+                variant='destructive'
+                size='sm'
+                onClick={() => {
+                  if (
+                    confirm(
+                      `确定删除「${organization.name}」?引用该组织的事件将保留(参与方显示为已删除)。此操作不可撤销。`
+                    )
+                  ) {
+                    deleteMutation.mutate(organization.id)
+                  }
+                }}>
+                <Trash2Icon className='size-4' /> 删除
+              </Button>
+            </>
+          )}
         </div>
       </div>
+
+      <AccessBanner
+        access={organization.access}
+        ownerName={organization.ownerName}
+        visibility={organization.visibility}
+      />
 
       <SimpleTabs
         tabs={[

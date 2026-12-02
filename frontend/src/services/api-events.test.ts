@@ -1,133 +1,269 @@
-import { buildOrgFilter, buildPersonFilter } from '@/lib/event-tokens'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+// Vite 的 ?raw 在构建/测试时直接读入源码文本,用于静态锁定「不再直接访问 PocketBase」。
+import apiEventsSource from './api-events.ts?raw'
 
-const { getFullList, getList } = vi.hoisted(() => ({
-  getFullList: vi.fn(),
-  getList: vi.fn()
+// 事件查询改为委托 api-social(分页接口 + 全量缓存模型),不再直接访问 PocketBase。
+// 这里只验证 api-events 的查询编排:翻页、客户端过滤、查询键与 CRUD 委托。
+const {
+  createEventRecord,
+  deleteEventRecord,
+  fetchEmploymentEvents,
+  fetchEventsByOrg,
+  fetchEventsByPerson,
+  updateEventRecord
+} = vi.hoisted(() => ({
+  createEventRecord: vi.fn(),
+  deleteEventRecord: vi.fn(),
+  fetchEmploymentEvents: vi.fn(),
+  fetchEventsByOrg: vi.fn(),
+  fetchEventsByPerson: vi.fn(),
+  updateEventRecord: vi.fn()
 }))
 
-vi.mock('./pocketbase', () => ({
-  pb: { collection: () => ({ getFullList, getList }) }
+vi.mock('./api-social', () => ({
+  createEvent: createEventRecord,
+  deleteEvent: deleteEventRecord,
+  fetchEmploymentEvents,
+  fetchEventsByOrg,
+  fetchEventsByPerson,
+  updateEvent: updateEventRecord
 }))
 
+import * as apiEvents from './api-events'
 import {
-  buildOrgPeopleFilter,
+  createEvent,
+  deleteEvent,
   employmentEventsQueryOptions,
-  orgPeopleEventsQueryOptions
+  eventsOfOrgQueryOptions,
+  eventsOfPersonQueryOptions,
+  orgPeopleEventsQueryOptions,
+  updateEvent
 } from './api-events'
 
 const ID = 'abc123def456ghi'
+const P1 = 'bbb222ccc333ddd'
+const P2 = 'ccc333ddd444eee'
 
-// 每个用例从干净的 mock 计数开始:下面各用例都断言「只走了 getList 或只走了 getFullList」
+type EventRow = {
+  id: string
+  happen_at: string
+  type: string
+  summary: string
+}
+
+function event(id: string, summary: string): EventRow {
+  return { id, happen_at: '2026-05-01', type: '', summary }
+}
+
+// 与 api-social 的 Paginated<EventWithAccess> 同形;测试不重复校验 schema。
+function page(items: EventRow[], pageNo = 1, totalPages = 1) {
+  return {
+    items,
+    page: pageNo,
+    perPage: items.length,
+    totalItems: items.length,
+    totalPages
+  }
+}
+
+// queryOptions 的 queryFn 在测试里直接调用(api-events 的 queryFn 不用 context)
+function run<T>(options: { queryFn?: unknown }): Promise<T> {
+  return (options.queryFn as () => Promise<T>)()
+}
+
 beforeEach(() => {
-  getFullList.mockClear()
-  getList.mockClear()
+  createEventRecord.mockReset()
+  deleteEventRecord.mockReset()
+  fetchEmploymentEvents.mockReset()
+  fetchEventsByOrg.mockReset()
+  fetchEventsByPerson.mockReset()
+  updateEventRecord.mockReset()
 })
 
-describe('events 反查 filter', () => {
-  it('人反查用 summary~ token 子串', () => {
-    expect(buildPersonFilter(ID)).toBe(`summary~'[[p:${ID}|'`)
-  })
-  it('组织反查用 summary~ token 子串', () => {
-    expect(buildOrgFilter(ID)).toBe(`summary~'[[o:${ID}|'`)
-  })
-})
+describe('eventsOfPersonQueryOptions(按人反查事件)', () => {
+  it('按 totalPages 逐页取回 fetchEventsByPerson 并拼接,保留既有查询键', async () => {
+    fetchEventsByPerson
+      .mockResolvedValueOnce(page([event('evt000000000001', '第一条')], 1, 3))
+      .mockResolvedValueOnce(page([event('evt000000000002', '第二条')], 2, 3))
+      .mockResolvedValueOnce(page([event('evt000000000003', '第三条')], 3, 3))
 
-// 「相关人员」的字面语义 = 全部提及该组织且含人物 token 的事件(会议/送礼等也算),
-// 不再按类型收窄:类型只剩「任职」一种后,按类型过滤会漏掉人际往来事件。
-describe('buildOrgPeopleFilter(组织相关人员)', () => {
-  it('组织 token 子串 + 人物 token 子串,不收窄类型', () => {
-    expect(buildOrgPeopleFilter('abc')).toBe(
-      `summary~'[[o:abc|' && summary~'[[p:'`
+    const options = eventsOfPersonQueryOptions(ID)
+    expect(options.queryKey).toEqual(['persons', ID, 'events'])
+
+    const events = await run<EventRow[]>(options)
+
+    expect(events.map((e) => e.id)).toEqual([
+      'evt000000000001',
+      'evt000000000002',
+      'evt000000000003'
+    ])
+    expect(fetchEventsByPerson).toHaveBeenCalledTimes(3)
+    expect(fetchEventsByPerson).toHaveBeenNthCalledWith(1, ID, undefined)
+    expect(fetchEventsByPerson).toHaveBeenNthCalledWith(2, ID, 2)
+    expect(fetchEventsByPerson).toHaveBeenNthCalledWith(3, ID, 3)
+    // 人反查只走按人接口,不串到组织接口
+    expect(fetchEventsByOrg).not.toHaveBeenCalled()
+  })
+
+  it('只有一页时只请求一次', async () => {
+    fetchEventsByPerson.mockResolvedValueOnce(
+      page([event('evt000000000001', '唯一一条')], 1, 1)
     )
+
+    const events = await run<EventRow[]>(eventsOfPersonQueryOptions(ID))
+
+    expect(events).toHaveLength(1)
+    expect(fetchEventsByPerson).toHaveBeenCalledTimes(1)
   })
-  it('复用组织反查的 token 子串(与 buildOrgFilter 的组织半边一致)', () => {
-    expect(buildOrgPeopleFilter(ID)).toBe(
-      `${buildOrgFilter(ID)} && summary~'[[p:'`
-    )
-  })
-  it('orgId 为空时返回永不匹配的合法 filter,不产生残缺 token 表达式', () => {
-    expect(buildOrgPeopleFilter('')).toBe(`id=''`)
+
+  it('id 为空时直接返回空,不发请求(空查询参数会被接口当成不过滤)', async () => {
+    await expect(
+      run<EventRow[]>(eventsOfPersonQueryOptions(''))
+    ).resolves.toEqual([])
+    expect(fetchEventsByPerson).not.toHaveBeenCalled()
   })
 })
 
+describe('eventsOfOrgQueryOptions(按组织反查事件)', () => {
+  it('按 totalPages 逐页取回 fetchEventsByOrg 并拼接,保留既有查询键', async () => {
+    fetchEventsByOrg
+      .mockResolvedValueOnce(page([event('evt000000000001', '第一条')], 1, 2))
+      .mockResolvedValueOnce(page([event('evt000000000002', '第二条')], 2, 2))
+
+    const options = eventsOfOrgQueryOptions(ID)
+    expect(options.queryKey).toEqual(['organizations', ID, 'events'])
+
+    const events = await run<EventRow[]>(options)
+
+    expect(events.map((e) => e.id)).toEqual([
+      'evt000000000001',
+      'evt000000000002'
+    ])
+    expect(fetchEventsByOrg).toHaveBeenCalledTimes(2)
+    expect(fetchEventsByOrg).toHaveBeenNthCalledWith(1, ID, undefined)
+    expect(fetchEventsByOrg).toHaveBeenNthCalledWith(2, ID, 2)
+    expect(fetchEventsByPerson).not.toHaveBeenCalled()
+  })
+})
+
+// 「组织相关人员」的字面语义 = 该组织的全部事件中提及了人物的事件(会议/送礼等也算),
+// 不再下发 PB filter:组织事件先在客户端全量取回,再按 summary 是否含 `[[p:` 过滤。
 describe('orgPeopleEventsQueryOptions(组织相关人员)', () => {
-  it('键挂在 organizations/orgId/people 下,取该组织全部含人事件并倒序', async () => {
-    getList.mockResolvedValue({
-      items: [
-        {
-          id: 'aaaaaaaaaaaaaaa',
-          happen_at: '2026-05-01 08:00:00.000Z',
-          type: '碰面',
-          summary:
-            '与 [[p:abc123def456ghi|张三]] 在 [[o:abc123def456ghi|龙餐馆]] 吃饭'
-        }
-      ]
-    })
+  it('翻完组织事件所有页,只保留 summary 含 [[p: 的事件', async () => {
+    fetchEventsByOrg
+      .mockResolvedValueOnce(
+        page(
+          [
+            event('evt000000000001', `与[[p:${P1}|张三]]吃饭`),
+            event('evt000000000002', '只有组织[[o:abc123def456ghi|龙餐馆]]')
+          ],
+          1,
+          2
+        )
+      )
+      .mockResolvedValueOnce(
+        page([event('evt000000000003', `与[[p:${P2}|李四]]通话`)], 2, 2)
+      )
 
     const options = orgPeopleEventsQueryOptions(ID)
     expect(options.queryKey).toEqual(['organizations', ID, 'people'])
 
-    const queryFn = options.queryFn as unknown as () => Promise<unknown[]>
-    const events = await queryFn()
-    expect(events).toEqual([
-      {
-        id: 'aaaaaaaaaaaaaaa',
-        happen_at: '2026-05-01',
-        type: '碰面',
-        summary:
-          '与 [[p:abc123def456ghi|张三]] 在 [[o:abc123def456ghi|龙餐馆]] 吃饭'
-      }
-    ])
+    const events = await run<EventRow[]>(options)
 
-    expect(getList).toHaveBeenCalledTimes(1)
-    expect(getList).toHaveBeenCalledWith(1, 100, {
-      filter: `summary~'[[o:${ID}|' && summary~'[[p:'`,
-      sort: '-happen_at'
-    })
+    expect(events.map((e) => e.id)).toEqual([
+      'evt000000000001',
+      'evt000000000003'
+    ])
+    expect(fetchEventsByOrg).toHaveBeenCalledTimes(2)
+    expect(fetchEventsByOrg).toHaveBeenNthCalledWith(1, ID, undefined)
+    expect(fetchEventsByOrg).toHaveBeenNthCalledWith(2, ID, 2)
+  })
+
+  it('没有含人事件时返回空数组', async () => {
+    fetchEventsByOrg.mockResolvedValueOnce(
+      page([event('evt000000000002', '只有组织[[o:abc123def456ghi|龙餐馆]]')])
+    )
+
+    await expect(
+      run<EventRow[]>(orgPeopleEventsQueryOptions(ID))
+    ).resolves.toEqual([])
+  })
+
+  it('orgId 为空时直接返回空,不发请求', async () => {
+    await expect(
+      run<EventRow[]>(orgPeopleEventsQueryOptions(''))
+    ).resolves.toEqual([])
+    expect(fetchEventsByOrg).not.toHaveBeenCalled()
   })
 })
 
-// 单位/职务派生(buildPositionIndex)与共事块(buildColleagueGroups)共用这一份「全体任职事件」:
-// 「取第一条 = 最新」是 buildPositionIndex 的既有契约(见 position-slots.test.ts),
-// 因此必须锁住查询层的倒序与全量取数:若 sort 被改,概况会静默显示最旧单位。
-// 同时要求 -created 兜底:同日多条只按 happen_at 排序时,先后取决于 SQLite 扫描顺序,
-// 「当前单位/职务」会随刷新抖动。再加 -id 次级键,与迁移脚本 merge-positions.mjs 的
-// `ORDER BY happen_at DESC, created DESC, id DESC` 同口径(--happen_at,-created,-id 逐级倒序),
-// 避免「迁移写进了 A 条、前端却把 B 条当最新」。
-// 共事块口径(见 person-peers.ts 的 buildColleagueGroups):入参必须是全体「任职」事件,
-// 且本人任职事件要按时间倒序靠前才能让显示名取到最新名。锁住查询层的全量取数与倒序。
 describe('employmentEventsQueryOptions(共事派生事件)', () => {
-  it('用 getFullList 取全体任职事件,键挂在 persons 前缀下并倒序', async () => {
-    getFullList.mockResolvedValue([
-      {
-        id: 'aaaaaaaaaaaaaaa',
-        happen_at: '2026-05-01 08:00:00.000Z',
-        type: '任职',
-        summary: '任 [[p:abc123def456ghi|张三]][[o:abc123def456ghi|龙餐馆]]'
-      }
+  it('委托 fetchEmploymentEvents(全量翻页在 api-social 内),保留既有查询键', async () => {
+    fetchEmploymentEvents.mockResolvedValueOnce([
+      event('evt000000000001', `任[[p:${P1}|张三]][[o:${ID}|龙餐馆]]`)
     ])
 
     const options = employmentEventsQueryOptions()
     expect(options.queryKey).toEqual(['persons', 'employment-events'])
+    expect(options.staleTime).toBe(5 * 60 * 1000)
 
-    const queryFn = options.queryFn as unknown as () => Promise<unknown[]>
-    const events = await queryFn()
-    expect(events).toEqual([
-      {
-        id: 'aaaaaaaaaaaaaaa',
-        happen_at: '2026-05-01',
-        type: '任职',
-        summary: '任 [[p:abc123def456ghi|张三]][[o:abc123def456ghi|龙餐馆]]'
-      }
-    ])
+    const events = await run<EventRow[]>(options)
 
-    expect(getFullList).toHaveBeenCalledTimes(1)
-    // 只取任职:单位/职务的并列位次与共事分组都由这一类型承载
-    expect(getFullList).toHaveBeenCalledWith({
-      filter: `type='任职'`,
-      sort: '-happen_at,-created,-id'
-    })
-    expect(getList).not.toHaveBeenCalled()
+    expect(events.map((e) => e.id)).toEqual(['evt000000000001'])
+    expect(fetchEmploymentEvents).toHaveBeenCalledTimes(1)
+    expect(fetchEventsByPerson).not.toHaveBeenCalled()
+    expect(fetchEventsByOrg).not.toHaveBeenCalled()
+  })
+})
+
+describe('事件 CRUD 委托 api-social', () => {
+  it('createEvent 原样传参并等待写入', async () => {
+    createEventRecord.mockResolvedValueOnce(undefined)
+    const data = {
+      happen_at: '2026-05-01',
+      summary: `与[[p:${P1}|张三]]吃饭`,
+      visibility: 'private' as const
+    }
+
+    await createEvent(data)
+
+    expect(createEventRecord).toHaveBeenCalledTimes(1)
+    expect(createEventRecord).toHaveBeenCalledWith(data)
+  })
+
+  it('updateEvent 原样传 id 与字段', async () => {
+    updateEventRecord.mockResolvedValueOnce(undefined)
+    const data = {
+      happen_at: '2026-05-02',
+      summary: `与[[p:${P1}|张三]]通话`,
+      visibility: 'private' as const
+    }
+
+    await updateEvent('evt000000000001', data)
+
+    expect(updateEventRecord).toHaveBeenCalledTimes(1)
+    expect(updateEventRecord).toHaveBeenCalledWith('evt000000000001', data)
+  })
+
+  it('deleteEvent 原样传 id', async () => {
+    deleteEventRecord.mockResolvedValueOnce(undefined)
+
+    await deleteEvent('evt000000000001')
+
+    expect(deleteEventRecord).toHaveBeenCalledTimes(1)
+    expect(deleteEventRecord).toHaveBeenCalledWith('evt000000000001')
+  })
+})
+
+describe('api-events 不再直接访问 PocketBase', () => {
+  it('源码中不含 pb.collection 调用与 pocketbase 模块导入', () => {
+    // 用正则而非字面量:全仓库验收要求 frontend/src 里不存在对 social 三个集合的
+    // 直连调用,测试自身也不该把这些直连字面量写回来。
+    expect(apiEventsSource).not.toMatch(/pb\s*\.\s*collection\s*\(/)
+    expect(apiEventsSource).not.toContain("from './pocketbase'")
+  })
+
+  it('不再导出 PB filter 辅助函数', () => {
+    expect(apiEvents).not.toHaveProperty('buildOrgPeopleFilter')
   })
 })

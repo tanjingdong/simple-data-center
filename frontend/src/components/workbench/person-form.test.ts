@@ -1,5 +1,9 @@
 import type { Event } from '@/schemas/event-schema'
-import { personResponseSchema, type Person } from '@/schemas/person-schema'
+import {
+  personFormSchema,
+  personResponseSchema,
+  type Person
+} from '@/schemas/person-schema'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -189,5 +193,42 @@ describe('PersonForm 当前任职区块', () => {
     for (const tag of tags) expect(tag).not.toContain(' disabled=""')
     // 新建模式没有可编辑的任职事件,不应出现任职值链接
     expect(html).not.toContain('甲局')
+  })
+})
+
+describe('PersonForm 可见性', () => {
+  it('提交字段默认 visibility=private，显式选择时原样保留', () => {
+    expect(
+      personFormSchema.parse({ last_name: '张', first_name: '三' }).visibility
+    ).toBe('private')
+    expect(
+      personFormSchema.parse({
+        last_name: '张',
+        first_name: '三',
+        visibility: 'public'
+      }).visibility
+    ).toBe('public')
+  })
+
+  it('新建与 own 记录可修改可见性，不显示只读提示', () => {
+    for (const person of [undefined, makePerson({ access: 'own' })]) {
+      const html = renderForm({ person })
+      expect(html).toContain('可见性')
+      expect(html).not.toContain('仅创建者可修改可见性')
+    }
+  })
+
+  it('非 owner 的编辑记录禁用可见性选择器并给出提示', () => {
+    const html = renderForm({ person: makePerson({ access: 'public' }) })
+
+    expect(html).toContain('可见性')
+    expect(html).toContain('仅创建者可修改可见性')
+    // 三张可见性卡片都渲染为带原生 disabled 的单选按钮
+    expect(
+      (html.match(/<button[^>]*role="radio"[^>]*disabled=""/g) ?? []).length
+    ).toBe(3)
+    expect(html).toContain('私有')
+    expect(html).toContain('共享')
+    expect(html).toContain('公开')
   })
 })

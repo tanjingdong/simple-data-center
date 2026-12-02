@@ -8,20 +8,6 @@ export const loginSchema = z.object({
 
 export type LoginFields = z.infer<typeof loginSchema>
 
-export const registerSchema = z
-  .object({
-    email: z.email('邮箱格式不正确'),
-    name: z.string().min(2, '内容过短'),
-    password: z.string().min(8, '内容过短'),
-    passwordConfirm: z.string()
-  })
-  .refine((data) => data.password === data.passwordConfirm, {
-    message: '两次输入的密码不一致',
-    path: ['passwordConfirm']
-  })
-
-export type RegisterFields = z.infer<typeof registerSchema>
-
 export const verifyEmailSchema = z.object({
   token: pbTokenSchema
 })

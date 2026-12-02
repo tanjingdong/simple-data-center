@@ -47,6 +47,7 @@ import {
   updatePerson
 } from '@/services/api-persons'
 import { type MergeInput } from '@/services/api-pim-merge'
+import type { Access } from '@/services/api-social'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   keepPreviousData,
@@ -61,10 +62,12 @@ import {
   type Resolver,
   type UseFormReturn
 } from 'react-hook-form'
+import AccessBanner from './access-banner'
 import DuplicatePersonHint from './duplicate-person-hint'
 import EventFormDialog from './event-form-dialog'
 import MergeDialog from './merge-dialog'
 import TagSuggestRow from './tag-suggest-row'
+import VisibilitySelect from './visibility-select'
 
 // 派生缺省值:该人没有任职事件时回落空位次,「当前任职」六行按空位处理(显示「+」)
 const EMPTY_POSITIONS: PositionSlots = {
@@ -121,6 +124,9 @@ export default function PersonForm({
   onMerged?(survivorId: string): void
 }) {
   const queryClient = useQueryClient()
+
+  // 可见性只有创建者(own)能改;共享/公开记录即使可编辑内容,也不能改归属可见性。
+  const canChangeVisibility = !person || person.access === 'own'
 
   // 标签候选池(最近更新 10 人聚合);失败/加载中静默,由 TagSuggestRow 空池隐藏兜底
   const tagPoolQuery = useQuery(personTagPoolQueryOptions())
@@ -196,7 +202,8 @@ export default function PersonForm({
           children_info: person.children_info,
           taboo: person.taboo,
           concern: person.concern,
-          trust_level: person.trust_level
+          trust_level: person.trust_level,
+          visibility: person.visibility ?? 'private'
         }
       : {
           last_name: '',
@@ -227,7 +234,8 @@ export default function PersonForm({
           children_info: '',
           taboo: '',
           concern: '',
-          trust_level: DEFAULT_TRUST_LEVEL
+          trust_level: DEFAULT_TRUST_LEVEL,
+          visibility: 'private'
         }
   })
 
@@ -280,6 +288,11 @@ export default function PersonForm({
   // 候选姓名同时冻结,避免候选列表随后刷新导致对话框标签变化。
   const [mergeInput, setMergeInput] = useState<MergeInput | null>(null)
   const [mergeOtherLabel, setMergeOtherLabel] = useState('')
+  // 合并双方的可编辑性来自各自记录的 access(对话框据此禁用提交)。
+  const [mergeAccess, setMergeAccess] = useState<{
+    editing?: Access
+    other?: Access
+  }>({})
 
   // 新建模式没有 person,不提供合并入口
   function openMerge(candidate: PersonWithOrg) {
@@ -290,6 +303,7 @@ export default function PersonForm({
       otherId: candidate.id,
       fields: form.getValues()
     })
+    setMergeAccess({ editing: person.access, other: candidate.access })
     setMergeOtherLabel(
       `${candidate.last_name}${candidate.first_name}` || '未命名联系人'
     )
@@ -298,6 +312,7 @@ export default function PersonForm({
   function closeMerge() {
     setMergeInput(null)
     setMergeOtherLabel('')
+    setMergeAccess({})
   }
 
   // 「当前任职」行点击:有值→编辑最新任职事件;空位→新建任职事件;
@@ -343,6 +358,14 @@ export default function PersonForm({
             </Button>
           </div>
         </div>
+
+        {person && (
+          <AccessBanner
+            access={person.access}
+            ownerName={person.ownerName}
+            visibility={person.visibility}
+          />
+        )}
 
         {/* 疑似重复联系人警示(仅命中时显示,标题栏之下);合并入口仅编辑模式出现 */}
         <DuplicatePersonHint
@@ -499,6 +522,30 @@ export default function PersonForm({
                 </FormItem>
               )}
             />
+            <FormField
+              control={form.control}
+              name='visibility'
+              render={({ field }) => (
+                <FormItem>
+                  <div className='flex items-baseline justify-between'>
+                    <FormLabel>可见性</FormLabel>
+                    <FormMessage className='text-xs font-normal' />
+                  </div>
+                  <FormControl>
+                    <VisibilitySelect
+                      disabled={!canChangeVisibility}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                    />
+                  </FormControl>
+                  {!canChangeVisibility && (
+                    <p className='text-muted-foreground text-xs'>
+                      仅创建者可修改可见性
+                    </p>
+                  )}
+                </FormItem>
+              )}
+            />
           </CardContent>
         </Card>
 
@@ -540,6 +587,8 @@ export default function PersonForm({
         input={mergeInput}
         editingLabel={currentNameLabel}
         otherLabel={mergeOtherLabel}
+        editingAccess={mergeAccess.editing}
+        otherAccess={mergeAccess.other}
         onOpenChange={(open) => {
           if (!open) closeMerge()
         }}

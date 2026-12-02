@@ -9,6 +9,18 @@ export function formatMergeCreated(value?: string): string {
   return date.toLocaleString('zh-CN')
 }
 
+// 合并预览的保留者归属展示:优先显示后端解析的 owner 姓名;
+// owner 存在但姓名无法解析(用户已删除)时回退显示 id;完全没有 owner(超管创建)显示「（无）」。
+export function formatSurvivorOwner(
+  ownerName?: string,
+  ownerID?: string
+): string {
+  const name = ownerName?.trim() ?? ''
+  if (name) return name
+  const id = ownerID?.trim() ?? ''
+  return id || '（无）'
+}
+
 // 合并预览字段的中文标签:key 与后端字段白名单一一对应,顺序与编辑表单分组一致。
 // 对话框按后端返回的 fields 顺序渲染,只按 key 查标签,不依赖本表的顺序。
 export const mergeLabels: Record<MergeKind, { key: string; label: string }[]> =

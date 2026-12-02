@@ -3,7 +3,7 @@
     "id": "_pb_users_auth_",
     "listRule": "id = @request.auth.id",
     "viewRule": "id = @request.auth.id",
-    "createRule": "",
+    "createRule": null,
     "updateRule": "id = @request.auth.id",
     "deleteRule": null,
     "name": "users",
@@ -183,6 +183,16 @@
       },
       {
         "hidden": false,
+        "id": "users_role_codes",
+        "maxSize": 2000,
+        "name": "role_codes",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
         "id": "autodate2990389176",
         "name": "created",
         "onCreate": true,
@@ -278,11 +288,11 @@
   },
   {
     "id": "pbc_persons",
-    "listRule": "",
-    "viewRule": "",
-    "createRule": "",
-    "updateRule": "",
-    "deleteRule": "",
+    "listRule": null,
+    "viewRule": null,
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null,
     "name": "persons",
     "type": "base",
     "fields": [
@@ -718,6 +728,33 @@
         "type": "number"
       },
       {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "hidden": false,
+        "id": "persons_owner",
+        "maxSelect": 1,
+        "name": "owner",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "persons_visibility",
+        "maxSelect": 1,
+        "name": "visibility",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "private",
+          "share",
+          "public"
+        ]
+      },
+      {
         "hidden": false,
         "id": "autodate_created",
         "name": "created",
@@ -739,17 +776,19 @@
       }
     ],
     "indexes": [
-      "CREATE INDEX `idx_persons_name` ON `persons` (`last_name`, `first_name`)"
+      "CREATE INDEX `idx_persons_name` ON `persons` (`last_name`, `first_name`)",
+      "CREATE INDEX `idx_persons_owner` ON `persons` (`owner`)",
+      "CREATE INDEX `idx_persons_visibility` ON `persons` (`visibility`)"
     ],
     "system": false
   },
   {
     "id": "pbc_organizations",
-    "listRule": "",
-    "viewRule": "",
-    "createRule": "",
-    "updateRule": "",
-    "deleteRule": "",
+    "listRule": null,
+    "viewRule": null,
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null,
     "name": "organizations",
     "type": "base",
     "fields": [
@@ -889,6 +928,33 @@
         "type": "text"
       },
       {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "hidden": false,
+        "id": "organizations_owner",
+        "maxSelect": 1,
+        "name": "owner",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "organizations_visibility",
+        "maxSelect": 1,
+        "name": "visibility",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "private",
+          "share",
+          "public"
+        ]
+      },
+      {
         "hidden": false,
         "id": "autodate_created",
         "name": "created",
@@ -910,17 +976,19 @@
       }
     ],
     "indexes": [
-      "CREATE INDEX `idx_organizations_name` ON `organizations` (`name`)"
+      "CREATE INDEX `idx_organizations_name` ON `organizations` (`name`)",
+      "CREATE INDEX `idx_organizations_owner` ON `organizations` (`owner`)",
+      "CREATE INDEX `idx_organizations_visibility` ON `organizations` (`visibility`)"
     ],
     "system": false
   },
   {
     "id": "pbc_events",
-    "listRule": "",
-    "viewRule": "",
-    "createRule": "",
-    "updateRule": "",
-    "deleteRule": "",
+    "listRule": null,
+    "viewRule": null,
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null,
     "name": "events",
     "type": "base",
     "fields": [
@@ -976,6 +1044,33 @@
         "type": "text"
       },
       {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "hidden": false,
+        "id": "events_owner",
+        "maxSelect": 1,
+        "name": "owner",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "events_visibility",
+        "maxSelect": 1,
+        "name": "visibility",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "private",
+          "share",
+          "public"
+        ]
+      },
+      {
         "hidden": false,
         "id": "autodate_created",
         "name": "created",
@@ -997,7 +1092,9 @@
       }
     ],
     "indexes": [
-      "CREATE INDEX `idx_events_date` ON `events` (`happen_at` DESC)"
+      "CREATE INDEX `idx_events_date` ON `events` (`happen_at` DESC)",
+      "CREATE INDEX `idx_events_owner` ON `events` (`owner`)",
+      "CREATE INDEX `idx_events_visibility` ON `events` (`visibility`)"
     ],
     "system": false
   },
@@ -1595,6 +1692,89 @@
     "indexes": [
       "CREATE INDEX `idx_gtd_owner_status` ON `gtd_items` (`owner`, `status`)",
       "CREATE INDEX `idx_gtd_owner_type_date` ON `gtd_items` (`owner`, `type`, `schedule_on`)"
+    ],
+    "system": false
+  },
+  {
+    "id": "pbc_roles",
+    "listRule": null,
+    "viewRule": null,
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null,
+    "name": "roles",
+    "type": "base",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "hidden": false,
+        "id": "text_roles_id",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_roles_name",
+        "max": 64,
+        "min": 1,
+        "name": "name",
+        "pattern": "",
+        "presentable": true,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_roles_code",
+        "max": 32,
+        "min": 2,
+        "name": "code",
+        "pattern": "^[a-z][a-z0-9_]{1,30}$",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool_roles_builtin",
+        "name": "builtin",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "autodate_roles_created",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate_roles_updated",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_roles_code` ON `roles` (`code`)"
     ],
     "system": false
   }

@@ -53,7 +53,8 @@ describe('initialEventFormValues(打开时初始值)', () => {
     ).toEqual({
       happen_at: TODAY,
       type: PREFILLED_TYPE,
-      summary: `[[p:${PID}|张三]]`
+      summary: `[[p:${PID}|张三]]`,
+      visibility: 'private'
     })
   })
 
@@ -86,8 +87,17 @@ describe('initialEventFormValues(打开时初始值)', () => {
     ).toEqual({
       happen_at: '2026-03-02',
       type: '电话',
-      summary: '回访'
+      summary: '回访',
+      visibility: 'private'
     })
+  })
+
+  it('编辑模式沿用事件当前可见性', () => {
+    const event = ev({ visibility: 'public' })
+
+    expect(
+      initialEventFormValues(event, undefined, undefined, TODAY).visibility
+    ).toBe('public')
   })
 
   it('关闭后换一条事件再打开:初始值跟随最新事件,不残留上一条', () => {

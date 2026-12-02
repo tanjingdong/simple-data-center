@@ -29,7 +29,9 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
+import AccessBanner from './access-banner'
 import MentionEditor from './mention-editor'
+import VisibilitySelect from './visibility-select'
 
 // 事件录入弹窗:日期 + 类型 + @提及纪要编辑器。
 // prefill:从人/组织详情页发起时预插一个 token(保便利);event:编辑模式预填。
@@ -53,10 +55,17 @@ export default function EventFormDialog({
   event?: Event
 }) {
   const queryClient = useQueryClient()
+  // 事件可见性只有创建者(own)能改;新建默认 private。
+  const canChangeVisibility = !event || event.access === 'own'
 
   const form = useForm<EventFormFields, any, EventFormFields>({
     resolver: zodResolver(eventFormSchema) as Resolver<EventFormFields>,
-    defaultValues: { happen_at: '', type: '', summary: '' }
+    defaultValues: {
+      happen_at: '',
+      type: '',
+      summary: '',
+      visibility: 'private'
+    }
   })
 
   // 打开边沿复位所需入参的最新值:每次渲染后同步进 ref,但不放进重置 effect 的依赖。
@@ -89,7 +98,12 @@ export default function EventFormDialog({
       // 用前缀失效覆盖 ['persons', id, 'events'] 与 ['organizations', id, 'events']。
       queryClient.invalidateQueries({ queryKey: ['persons'] })
       queryClient.invalidateQueries({ queryKey: ['organizations'] })
-      form.reset({ happen_at: '', type: '', summary: '' })
+      form.reset({
+        happen_at: '',
+        type: '',
+        summary: '',
+        visibility: 'private'
+      })
       onOpenChange(false)
     },
     onError: (error) => errorToast(event ? '保存失败' : '记录事件失败', error)
@@ -115,6 +129,13 @@ export default function EventFormDialog({
             if (confirmMessage && !confirm(confirmMessage)) return
             mutation.mutate(d)
           })}>
+          {event && (
+            <AccessBanner
+              access={event.access}
+              ownerName={event.ownerName}
+              visibility={event.visibility}
+            />
+          )}
           <div className='space-y-1'>
             <Label>日期</Label>
             <Input type='date' {...form.register('happen_at')} />
@@ -136,6 +157,21 @@ export default function EventFormDialog({
                 <option key={type} value={type} />
               ))}
             </datalist>
+          </div>
+          <div className='space-y-1'>
+            <Label>可见性</Label>
+            <VisibilitySelect
+              disabled={!canChangeVisibility}
+              value={form.watch('visibility')}
+              onValueChange={(value) =>
+                form.setValue('visibility', value, { shouldValidate: true })
+              }
+            />
+            {!canChangeVisibility && (
+              <p className='text-muted-foreground text-xs'>
+                仅创建者可修改可见性
+              </p>
+            )}
           </div>
           <div className='space-y-1'>
             <Label>纪要(用 @ 提及参与对象)</Label>

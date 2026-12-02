@@ -57,12 +57,6 @@ export default function LoginPage() {
           </Button>
         </form>
       </Form>
-      <p className='text-sm'>
-        还没有账号?{' '}
-        <Link to='/register' className='text-primary'>
-          注册
-        </Link>
-      </p>
     </main>
   )
 }

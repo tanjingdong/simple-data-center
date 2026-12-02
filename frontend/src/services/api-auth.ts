@@ -23,16 +23,6 @@ export async function sendVerificationEmail(email: string) {
   await pb.collection('users').requestVerification(email)
 }
 
-export async function createNewUser(newUserData: {
-  name: string
-  email: string
-  password: string
-  passwordConfirm: string
-}) {
-  await pb.collection('users').create({ ...newUserData, emailVisibility: true })
-  await sendVerificationEmail(newUserData.email)
-}
-
 export async function verifyEmailByToken(token: string) {
   await pb.collection('users').confirmVerification(token, { requestKey: null })
   if (pb.authStore.record) await authRefresh()

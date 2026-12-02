@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { splitSummary, type EventToken } from '@/lib/event-tokens'
+import { canEditAccess } from '@/lib/social-access'
 import { Event } from '@/schemas/event-schema'
 import {
   emptyOrganizationFilters,
@@ -8,6 +9,7 @@ import {
 import { emptyPersonFilters, personsQueryOptions } from '@/services/api-persons'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
+import AccessBadge from './access-badge'
 import { EventTypeBadge } from './event-type-badge'
 
 // 事件卡片:日期 + 类型徽章 + summary(内联可点姓名 chip 嵌在原位)。
@@ -43,6 +45,8 @@ export default function EventCard({
   const orgName = (id: string) => orgs.find((o) => o.id === id)?.name ?? ''
 
   const parts = splitSummary(event.summary)
+  // 事件自身权限决定卡片上的写入口:share(只读)事件不显示编辑/删除。
+  const canEdit = canEditAccess(event.access)
 
   return (
     <div className='flex gap-3 py-2'>
@@ -52,6 +56,8 @@ export default function EventCard({
       <div className='flex-1 space-y-1'>
         <div className='flex items-center gap-2'>
           <EventTypeBadge type={event.type ?? ''} />
+          {/* 权限徽标与列表/详情同口径:own=我的、share=共享、public=公开 */}
+          <AccessBadge access={event.access} />
         </div>
         <p className='text-sm leading-relaxed whitespace-pre-line'>
           {parts.map((part, i) =>
@@ -68,7 +74,7 @@ export default function EventCard({
           )}
         </p>
       </div>
-      {(onEdit || onDelete) && (
+      {canEdit && (onEdit || onDelete) && (
         <span className='flex items-center'>
           {onEdit && (
             <Button

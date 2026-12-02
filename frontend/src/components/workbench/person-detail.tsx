@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { latestEmploymentEventFor } from '@/lib/position-rows'
 import { buildPositionIndex, type PositionSlots } from '@/lib/position-slots'
+import { canEditAccess } from '@/lib/social-access'
 import { errorToast, successToast } from '@/lib/toast'
 import { buildVCard } from '@/lib/vcard'
 import { employmentEventsQueryOptions } from '@/services/api-events'
@@ -25,6 +26,8 @@ import {
   Trash2Icon
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import AccessBadge from './access-badge'
+import AccessBanner from './access-banner'
 import EventFormDialog from './event-form-dialog'
 import ExperiencePanel from './experience-panel'
 import PersonEventsTab from './person-events-tab'
@@ -84,6 +87,8 @@ export default function PersonDetail({
   // 当前页签由详情持有：「查看全部」需要从概况切到关系页签
   const [activeTab, setActiveTab] = useState('overview')
   const queryClient = useQueryClient()
+  // 只有 own/public 记录可编辑/删除;share 为共享只读,隐藏写入口(后端仍会 403 兜底)。
+  const canEdit = canEditAccess(person.access)
 
   const deleteMutation = useMutation({
     mutationFn: deletePerson,
@@ -128,42 +133,56 @@ export default function PersonDetail({
     <div className='flex h-full flex-col gap-3 p-2'>
       {/* 窄屏放不下时按钮组整体换行,避免挤压姓名标题 */}
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h1 className='text-xl font-bold'>
-          {person.last_name}
-          {person.first_name}
-        </h1>
+        <div className='flex min-w-0 items-center gap-2'>
+          <h1 className='text-xl font-bold'>
+            {person.last_name}
+            {person.first_name}
+          </h1>
+          <AccessBadge access={person.access} />
+        </div>
         <div className='flex items-center gap-2'>
           {/* 编辑入口收敛为下拉,只保留「编辑联系人」「新增事件」;
-            概况页保持只读,单位与职务(并列位次)的录入统一在联系人编辑页「当前任职」。 */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant='outline'
-                size='sm'
-                className='min-w-32 justify-center'>
-                <PencilIcon className='size-4' /> 编辑
-                <ChevronDownIcon className='size-3 opacity-60' />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align='end'>
-              {EDIT_MENU_ITEMS.map((item) => (
-                <DropdownMenuItem
-                  key={item.key}
-                  onSelect={() =>
-                    item.key === 'edit-person'
-                      ? setEditing(true)
-                      : setEventOpen(true)
-                  }>
-                  {item.key === 'edit-person' ? (
-                    <PencilIcon className='size-4' />
-                  ) : (
-                    <PlusIcon className='size-4' />
-                  )}
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            概况页保持只读,单位与职务(并列位次)的录入统一在联系人编辑页「当前任职」。
+            share(共享只读)记录没有编辑权:隐藏编辑/删除,但保留「新增事件」——
+            事件是独立记录,不构成对当前联系人的修改。 */}
+          {canEdit ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='min-w-32 justify-center'>
+                  <PencilIcon className='size-4' /> 编辑
+                  <ChevronDownIcon className='size-3 opacity-60' />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                {EDIT_MENU_ITEMS.map((item) => (
+                  <DropdownMenuItem
+                    key={item.key}
+                    onSelect={() =>
+                      item.key === 'edit-person'
+                        ? setEditing(true)
+                        : setEventOpen(true)
+                    }>
+                    {item.key === 'edit-person' ? (
+                      <PencilIcon className='size-4' />
+                    ) : (
+                      <PlusIcon className='size-4' />
+                    )}
+                    {item.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => setEventOpen(true)}>
+              <PlusIcon className='size-4' /> 新增事件
+            </Button>
+          )}
           <Button
             variant='outline'
             size='sm'
@@ -177,22 +196,30 @@ export default function PersonDetail({
             }}>
             <QrCodeIcon className='size-4' /> 二维码
           </Button>
-          <Button
-            variant='destructive'
-            size='sm'
-            onClick={() => {
-              if (
-                confirm(
-                  `确定删除「${person.last_name}${person.first_name}」?该人员的联系人关系事件将保留(对方显示为已删除);此操作不可撤销。`
-                )
-              ) {
-                deleteMutation.mutate(person.id)
-              }
-            }}>
-            <Trash2Icon className='size-4' /> 删除
-          </Button>
+          {canEdit && (
+            <Button
+              variant='destructive'
+              size='sm'
+              onClick={() => {
+                if (
+                  confirm(
+                    `确定删除「${person.last_name}${person.first_name}」?该人员的联系人关系事件将保留(对方显示为已删除);此操作不可撤销。`
+                  )
+                ) {
+                  deleteMutation.mutate(person.id)
+                }
+              }}>
+              <Trash2Icon className='size-4' /> 删除
+            </Button>
+          )}
         </div>
       </div>
+
+      <AccessBanner
+        access={person.access}
+        ownerName={person.ownerName}
+        visibility={person.visibility}
+      />
 
       <SimpleTabs
         tabs={[

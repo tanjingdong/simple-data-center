@@ -1,11 +1,9 @@
 import { usePlausible } from '@/context/plausible-context'
 import { errorToast, successToast } from '@/lib/toast'
-import { RegisterFields } from '@/schemas/auth-schema'
 import { User } from '@/schemas/user-schema'
 import {
   authRefresh,
   confirmPasswordReset as confirmPasswordResetApi,
-  createNewUser,
   loginWithGoogle as loginWithGoogleApi,
   loginWithPassword as loginWithPasswordApi,
   logout as logoutApi,
@@ -63,17 +61,6 @@ export default function useAuth() {
       router.navigate({ to: '/center' })
     } catch (error) {
       errorToast('登录失败', error)
-    }
-  }
-
-  const register = async (newUserData: RegisterFields) => {
-    try {
-      await createNewUser(newUserData)
-      trackEvent('signup')
-      successToast('注册成功!', '请查收邮箱中的验证邮件')
-      router.navigate({ to: '/login' })
-    } catch (error) {
-      errorToast('注册失败', error)
     }
   }
 
@@ -158,7 +145,6 @@ export default function useAuth() {
     logout,
     loginWithPassword,
     loginWithGoogle,
-    register,
     requestPasswordReset,
     confirmPasswordReset,
     sendVerificationEmail,

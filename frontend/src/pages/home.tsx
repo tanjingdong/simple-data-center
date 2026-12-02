@@ -6,13 +6,7 @@ import useAuth from '@/hooks/use-auth'
 import { useThrottle } from '@/hooks/use-throttle'
 import { LoginFields, loginSchema } from '@/schemas/auth-schema'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Link } from '@tanstack/react-router'
-import {
-  BookOpenIcon,
-  ChevronDownIcon,
-  LogInIcon,
-  UserPlusIcon
-} from 'lucide-react'
+import { BookOpenIcon, ChevronDownIcon, LogInIcon } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 
 // 通用静态首页:不依赖任何数据库数据,空库(0 数据库)也能正常打开。
@@ -58,17 +52,6 @@ export default function HomePage() {
             </Button>
           </form>
         </Form>
-        <div className='mt-3 border-t pt-3'>
-          <p className='text-muted-foreground mb-2 text-center text-sm'>
-            还没有账号?
-          </p>
-          <Button asChild variant='secondary' className='w-full'>
-            <Link to='/register'>
-              <UserPlusIcon className='size-4' />
-              注册用户
-            </Link>
-          </Button>
-        </div>
       </section>
 
       <section className='w-full space-y-4'>

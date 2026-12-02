@@ -2,6 +2,29 @@
 
 本项目版本号遵循语义化版本(SemVer)。版本记录自 v0.5.0 起,更早版本见 git 历史。
 
+## [1.5.0] - 2026-12-02
+
+基座开始有"角色"和"账号来源",并给后续业务的权限门禁留出入口:
+
+- **角色**:新增 `roles` 集合(名称、code、是否内建),启动时自动补插内建角色"登录用户"(`member`);所有用户自动持有它,不可取消。
+- **用户与角色工具**:管理端新增"用户与角色"页——创建用户(自动置为已验证)、指派自定义角色、新建/改名/删除角色;内建角色不可改删,仍被用户持有的角色不可删。
+- **关闭公开注册**:`users.createRule` 置空,前端移除 `/register` 与首页/登录页入口;账号一律由管理员创建,初始密码线下告知。
+- **权限判定基础设施**:新增 `authz` 包(权限注册表 + `Authorize` + `RequirePermission` 中间件)。权限只能由代码注册,管理界面不可编辑;未登录用户恒拒绝。
+- **安全**:非 superuser 不能修改自己的角色;用户创建即 `verified=true`(当前 SMTP 关闭,邮件验证不可用)。
+
+### social 多用户权限
+
+- persons/organizations/events 增加 owner 与 visibility(private/share/public,默认 private);owner 由服务端设置且不可改,visibility 仅 owner 可改。
+- 新增 `/api/social` REST API:persons/orgs 全量返回、events 按人/组织/type/搜索懒加载、合并接口鉴权;PB 集合规则改为 superuser-only,前端不再直连。
+- 前端列表/详情用颜色区分 own/share/public(绿/蓝/橙),share 只读、public 可编辑;表单增加可见性选择器。
+
+**升级提示(必须执行)**:
+
+1. 在 `/_/` → Settings → Import collections 导入 `backend/pb_schema.json`(新增 `roles` 集合、`users.role_codes`,并把 `users.createRule` 置空;同时为 persons/organizations/events 新增 `owner`/`visibility` 字段与索引,并把三个集合的 API 规则改为 `null`)。导入前备份 `db/`。
+2. **构建/运行环境**:Go 1.26+ 默认启用 `encoding/json` v2,与 PocketBase v0.39.4 的集合解码不兼容——在管理后台导入/编辑集合时服务端会无限递归崩溃(与 1.3.3 的问题同源)。`dev_tools/build.sh` 已自动设置 `GOEXPERIMENT=none`;若你用 `go run`、`docker build` 或自己的脚本构建,也必须在**编译时**设置 `GOEXPERIMENT=none`(对已构建的二进制无效,需重新构建)。应用日常读写不受影响,只有集合导入/编辑会崩。
+3. 导入后重启服务,确认"登录用户"角色已生成、既有用户都带 `member`。
+4. persons/organizations/events 中未设置 `owner` 的存量记录只有超管可见;需要团队可见时,由管理员在后台补 `owner` 或调整 `visibility`。
+
 ## [1.4.3] - 2026-11-28
 
 并列岗位模型、代码风格收敛与组织名片一并发版（合并原计划中 1.4.1 / 1.4.2 尚未单独发版的内容）:

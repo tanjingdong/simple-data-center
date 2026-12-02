@@ -46,9 +46,30 @@ function cells(markup: string, col: string): string[] {
   return [...markup.matchAll(re)].map((m) => m[1])
 }
 
+// 造 n 条仅姓名/手机号不同的人员:用于验证客户端分页的条数与翻页内容。
+function manyPersons(count: number) {
+  return Array.from({ length: count }, (_, index) => {
+    const n = index + 1
+    return person({
+      id: `pers${String(n).padStart(11, '0')}`,
+      last_name: `人${n}`,
+      first_name: '员',
+      mobile: `139${String(n).padStart(8, '0')}`
+    })
+  })
+}
+
 function renderTable({
-  employmentEvents = [employmentEvent]
-}: { employmentEvents?: Event[] } = {}): string {
+  employmentEvents = [employmentEvent],
+  persons = [person()],
+  orgs = [org()],
+  initialPage
+}: {
+  employmentEvents?: Event[]
+  persons?: ReturnType<typeof person>[]
+  orgs?: ReturnType<typeof org>[]
+  initialPage?: number
+} = {}): string {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } }
   })
@@ -58,14 +79,15 @@ function renderTable({
       QueryClientProvider,
       { client: queryClient },
       React.createElement(ResultTable, {
-        persons: [person()],
-        orgs: [org()],
+        persons,
+        orgs,
         scope: 'all',
         viewMode: 'recent',
         applied: {},
         selectedTarget: null,
         onSelect: () => {},
-        emptyHint: '暂无联系人'
+        emptyHint: '暂无联系人',
+        initialPage
       })
     )
   )
@@ -105,5 +127,75 @@ describe('ResultTable 组织行', () => {
 
   it('「联系方式」单元格显示组织电话', () => {
     expect(cells(renderTable(), 'contact')[1]).toContain('010-8888')
+  })
+})
+
+describe('ResultTable 权限色标', () => {
+  it('人员/组织名称旁显示各自的 access 徽标', () => {
+    const html = renderTable({
+      persons: [person({ access: 'own' })],
+      orgs: [org({ access: 'public' })]
+    })
+
+    expect(cells(html, 'name')[0]).toContain('我的')
+    expect(cells(html, 'name')[1]).toContain('公开')
+  })
+
+  it('share 记录显示蓝色系「共享」徽标', () => {
+    const html = renderTable({
+      persons: [person({ access: 'share' })],
+      orgs: [org({ access: 'share' })]
+    })
+
+    expect(html).toContain('共享')
+    expect(html).toContain('bg-blue-100')
+  })
+})
+
+describe('ResultTable 客户端分页', () => {
+  it('51 条结果只渲染当前页 50 条,并显示分页器', () => {
+    const html = renderTable({ persons: manyPersons(51), orgs: [] })
+
+    expect(cells(html, 'contact')).toHaveLength(50)
+    expect(html).toContain('第 1 / 2 页')
+    expect(html).toContain('上一页')
+    expect(html).toContain('下一页')
+    // 跳页输入框随分页器一起出现
+    expect(html).toContain('跳转到页码')
+    expect(html).toContain('跳转')
+    // 第 51 条属于第 2 页,首屏不应渲染
+    expect(html).not.toContain('人51')
+  })
+
+  // 静态渲染拿不到点击事件,用 initialPage 直接渲染「翻页后」的状态:
+  // 分页切片本身由 lib/result-pagination 的纯函数保证(下方用例覆盖边界)。
+  it('翻到第 2 页看到第 51 条', () => {
+    const html = renderTable({
+      persons: manyPersons(51),
+      orgs: [],
+      initialPage: 2
+    })
+
+    expect(cells(html, 'contact')).toHaveLength(1)
+    expect(html).toContain('人51')
+    expect(html).toContain('13900000051')
+    expect(html).toContain('第 2 / 2 页')
+  })
+
+  it('结果正好一页时不显示分页器', () => {
+    const html = renderTable({ persons: manyPersons(50), orgs: [] })
+
+    expect(cells(html, 'contact')).toHaveLength(50)
+    expect(html).not.toContain('上一页')
+    expect(html).not.toContain('下一页')
+    expect(html).not.toContain('跳转到页码')
+  })
+
+  it('空结果不显示分页器,只显示空态提示', () => {
+    const html = renderTable({ persons: [], orgs: [] })
+
+    expect(html).toContain('暂无联系人')
+    expect(html).not.toContain('上一页')
+    expect(html).not.toContain('下一页')
   })
 })

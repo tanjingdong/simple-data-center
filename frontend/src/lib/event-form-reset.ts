@@ -33,6 +33,8 @@ export function initialEventFormValues(
     type: event?.type ?? prefillType ?? '',
     summary:
       event?.summary ??
-      (prefill ? formatToken(prefill.kind, prefill.id, prefill.label) : '')
+      (prefill ? formatToken(prefill.kind, prefill.id, prefill.label) : ''),
+    // 编辑沿用事件当前可见性;新建默认 private(最小可见性)。
+    visibility: event?.visibility ?? 'private'
   }
 }

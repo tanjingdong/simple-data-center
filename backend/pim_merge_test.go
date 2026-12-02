@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/s-petr/longhabit/authz"
 )
 
 func TestMergeText(t *testing.T) {
@@ -735,12 +739,15 @@ func TestBuildMergePreview(t *testing.T) {
 // 标签写错会让前端静默读到零值。
 func TestMergeJSONFieldNames(t *testing.T) {
 	preview := mergePreview{
-		Kind:              mergeKindPersons,
-		SurvivorID:        "bbbbbbbbbbbbbbb",
-		SurvivorIsEditing: true,
-		DeletedID:         "aaaaaaaaaaaaaaa",
-		SurvivorCreated:   "2026-11-01T08:00:00Z",
-		DeletedCreated:    "2026-11-02T08:00:00Z",
+		Kind:               mergeKindPersons,
+		SurvivorID:         "bbbbbbbbbbbbbbb",
+		SurvivorIsEditing:  true,
+		DeletedID:          "aaaaaaaaaaaaaaa",
+		SurvivorCreated:    "2026-11-01T08:00:00Z",
+		DeletedCreated:     "2026-11-02T08:00:00Z",
+		SurvivorOwner:      "ccccccccccccccc",
+		SurvivorOwnerName:  "张三",
+		SurvivorVisibility: visibilityPrivate,
 		Fields: []mergeFieldPreview{
 			{Key: "mobile", A: "138", B: "139", Result: "138,139", Rule: "concat"},
 		},
@@ -752,6 +759,8 @@ func TestMergeJSONFieldNames(t *testing.T) {
 	want := `{"kind":"persons","survivorId":"bbbbbbbbbbbbbbb","survivorIsEditing":true,` +
 		`"deletedId":"aaaaaaaaaaaaaaa","survivorCreated":"2026-11-01T08:00:00Z",` +
 		`"deletedCreated":"2026-11-02T08:00:00Z",` +
+		`"survivorOwner":"ccccccccccccccc","survivorOwnerName":"张三",` +
+		`"survivorVisibility":"private",` +
 		`"fields":[{"key":"mobile","a":"138","b":"139",` +
 		`"result":"138,139","rule":"concat"}]}`
 	if string(raw) != want {
@@ -847,6 +856,19 @@ func TestMergeRouteErrorMapping(t *testing.T) {
 		t.Errorf("请求类错误应保留原始消息,得到 %q", got)
 	}
 
+	// 记录级鉴权错误已是带 403 的 API 错误,必须原样透出而不是被折成 500。
+	forbidden := app.mergeRouteError(apis.NewForbiddenError("无权合并这两条记录", nil))
+	var forbiddenAPI *router.ApiError
+	if !errors.As(forbidden, &forbiddenAPI) {
+		t.Fatalf("鉴权错误应映射为 *router.ApiError,得到 %T", forbidden)
+	}
+	if forbiddenAPI.Status != http.StatusForbidden {
+		t.Errorf("鉴权错误状态码应为 403,得到 %d", forbiddenAPI.Status)
+	}
+	if got := messageOf(forbidden); got != "无权合并这两条记录" {
+		t.Errorf("鉴权错误应保留原始消息,得到 %q", got)
+	}
+
 	internal := app.mergeRouteError(errors.New("SQLITE_BUSY: database is locked"))
 	var internalAPI *router.ApiError
 	if !errors.As(internal, &internalAPI) {
@@ -860,6 +882,363 @@ func TestMergeRouteErrorMapping(t *testing.T) {
 	}
 	if got := messageOf(internal); got != "合并失败,请稍后重试" {
 		t.Errorf("内部错误应返回通用提示,得到 %q", got)
+	}
+}
+
+// addMergeOwnershipFields 给测试 persons 集合补上社交权限字段。
+// newTestPimApp 的最小集合只含合并钩子读写的列;合并鉴权与结果归属用例
+// 需要 owner/visibility 真正成为集合字段才能保存并读回,因此在本测试文件内补齐,
+// 不改动 pim_test.go 的共享脚手架。
+func addMergeOwnershipFields(t *testing.T, app *application) {
+	t.Helper()
+	collection, err := app.pb.FindCollectionByNameOrId("persons")
+	if err != nil {
+		t.Fatalf("查找 persons 集合失败: %v", err)
+	}
+	collection.Fields.Add(
+		&core.TextField{Name: "owner"},
+		&core.SelectField{
+			Name:      "visibility",
+			MaxSelect: 1,
+			Values:    []string{visibilityPrivate, visibilityShare, visibilityPublic},
+		},
+	)
+	if err := app.pb.Save(collection); err != nil {
+		t.Fatalf("为 persons 添加 owner/visibility 字段失败: %v", err)
+	}
+}
+
+// TestMergeRequiresBothEditable 合并要求调用方对两条记录都有编辑权:
+// 他人 private 记录 403,两条 public 放行,一条 public 一条 private 仍 403,
+// owner 与 superuser 不受限制。
+func TestMergeRequiresBothEditable(t *testing.T) {
+	app := newTestPimApp(t)
+	addMergeOwnershipFields(t, app)
+
+	const ownerA = "aaaaaaaaaaaaaaa"
+	const userB = "bbbbbbbbbbbbbbb"
+
+	privateA := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": ownerA, "visibility": visibilityPrivate,
+	})
+	privateB := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": ownerA, "visibility": visibilityPrivate,
+	})
+	publicA := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": ownerA, "visibility": visibilityPublic,
+	})
+	publicB := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": ownerA, "visibility": visibilityPublic,
+	})
+	// 用一条真实 persons 记录充当请求的登录主体(非 superuser)。
+	viewer := saveTestPerson(t, app, "李", "四", nil)
+
+	assertForbidden := func(t *testing.T, err error) {
+		t.Helper()
+		var apiErr *router.ApiError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("应返回 *router.ApiError,得到 %T(%v)", err, err)
+		}
+		if apiErr.Status != http.StatusForbidden {
+			t.Fatalf("状态码应为 %d,得到 %d(%q)", http.StatusForbidden, apiErr.Status, apiErr.Message)
+		}
+	}
+
+	t.Run("两条 private 均他人所有", func(t *testing.T) {
+		assertForbidden(t, app.authorizeMergeRecords(privateA, privateB, userB, false))
+	})
+
+	t.Run("无权时先返回 403 不泄漏姓名校验", func(t *testing.T) {
+		// 请求里的姓名与两条记录都不一致:若先跑业务校验会得到 400,
+		// 从而让无权用户探测到记录存在与姓名是否匹配。
+		err := app.authorizeMergeRequest(app.pb, &core.RequestEvent{Auth: viewer}, mergeRequest{
+			Kind:      mergeKindPersons,
+			EditingID: privateA.Id,
+			OtherID:   privateB.Id,
+			Fields:    map[string]any{"last_name": "李", "first_name": "四"},
+		})
+		assertForbidden(t, err)
+	})
+
+	t.Run("两条 public", func(t *testing.T) {
+		if err := app.authorizeMergeRecords(publicA, publicB, userB, false); err != nil {
+			t.Fatalf("两条 public 记录 B 应可合并,得到 %v", err)
+		}
+	})
+
+	t.Run("匿名不可合并两条 public", func(t *testing.T) {
+		// /api/social 要求登录;public 只放宽记录级 canEdit,不放宽登录要求。
+		assertForbidden(t, app.authorizeMergeRecords(publicA, publicB, "", false))
+	})
+
+	t.Run("一条 public 一条 private", func(t *testing.T) {
+		assertForbidden(t, app.authorizeMergeRecords(publicA, privateB, userB, false))
+	})
+
+	t.Run("owner 可合并自己的 private 记录", func(t *testing.T) {
+		if err := app.authorizeMergeRecords(privateA, privateB, ownerA, false); err != nil {
+			t.Fatalf("owner 应可合并自己的记录,得到 %v", err)
+		}
+	})
+
+	t.Run("superuser 绕过记录权限", func(t *testing.T) {
+		if err := app.authorizeMergeRecords(privateA, privateB, "", true); err != nil {
+			t.Fatalf("superuser 应可合并任意记录,得到 %v", err)
+		}
+	})
+
+	t.Run("mergeViewer 识别请求主体", func(t *testing.T) {
+		if uid, superuser := mergeViewer(&core.RequestEvent{}); uid != "" || superuser {
+			t.Errorf("未登录应为空 uid 且非 superuser,得到 uid=%q superuser=%v", uid, superuser)
+		}
+		if uid, superuser := mergeViewer(&core.RequestEvent{Auth: viewer}); uid != viewer.Id || superuser {
+			t.Errorf("普通用户应取其 id 且非 superuser,得到 uid=%q superuser=%v", uid, superuser)
+		}
+		superusers, err := app.pb.FindCollectionByNameOrId(core.CollectionNameSuperusers)
+		if err != nil {
+			t.Fatalf("查找 _superusers 集合失败: %v", err)
+		}
+		root := core.NewRecord(superusers)
+		if uid, superuser := mergeViewer(&core.RequestEvent{Auth: root}); uid != "" || !superuser {
+			t.Errorf("superuser 应为空 uid 且标记 superuser,得到 uid=%q superuser=%v", uid, superuser)
+		}
+	})
+}
+
+// TestMergeKeepsSurvivorFields 跨 owner/visibility 合并后保留者归属不变:
+// 预览返回保留者原 owner/effectiveVisibility,提交后落库值也不被被删者覆盖。
+func TestMergeKeepsSurvivorFields(t *testing.T) {
+	app := newTestPimApp(t)
+	addMergeOwnershipFields(t, app)
+
+	const survivorOwner = "aaaaaaaaaaaaaaa"
+	const otherOwner = "bbbbbbbbbbbbbbb"
+
+	// 先保存的记录 created 更早,合并时是保留者。
+	survivor := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": survivorOwner, "visibility": visibilityPublic, "mobile": "13900000000",
+	})
+	time.Sleep(5 * time.Millisecond)
+	other := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": otherOwner, "visibility": visibilityPrivate, "mobile": "13800000000",
+	})
+
+	req := mergeRequest{
+		Kind:      mergeKindPersons,
+		EditingID: other.Id,
+		OtherID:   survivor.Id,
+		Fields: map[string]any{
+			"last_name":   "张",
+			"first_name":  "三",
+			"mobile":      "13800000000",
+			"trust_level": float64(3),
+		},
+	}
+
+	preview, err := app.buildMergePreview(app.pb, req)
+	if err != nil {
+		t.Fatalf("生成预览失败: %v", err)
+	}
+	if preview.SurvivorID != survivor.Id {
+		t.Fatalf("created 更早的记录应保留(%s),得到 %s", survivor.Id, preview.SurvivorID)
+	}
+	if preview.SurvivorOwner != survivorOwner {
+		t.Errorf("survivorOwner 应为保留者原 owner %q,得到 %q", survivorOwner, preview.SurvivorOwner)
+	}
+	if preview.SurvivorVisibility != visibilityPublic {
+		t.Errorf("survivorVisibility 应为保留者原可见性 %q,得到 %q",
+			visibilityPublic, preview.SurvivorVisibility)
+	}
+
+	survivorID, err := app.commitMerge(app.pb, req)
+	if err != nil {
+		t.Fatalf("合并失败: %v", err)
+	}
+	if survivorID != survivor.Id {
+		t.Fatalf("保留者应为 %s,得到 %s", survivor.Id, survivorID)
+	}
+
+	reloaded, err := app.pb.FindRecordById("persons", survivorID)
+	if err != nil {
+		t.Fatalf("重查保留者失败: %v", err)
+	}
+	if got := reloaded.GetString("owner"); got != survivorOwner {
+		t.Errorf("合并后保留者 owner 应保持 %q,得到 %q(不应被另一侧覆盖)", survivorOwner, got)
+	}
+	if got := effectiveVisibility(reloaded); got != visibilityPublic {
+		t.Errorf("合并后保留者 visibility 应保持 %q,得到 %q", visibilityPublic, got)
+	}
+	if got := reloaded.GetString("mobile"); got != "13800000000,13900000000" {
+		t.Errorf("保留者 mobile 应收到合并结果,得到 %q", got)
+	}
+}
+
+// addMergeUsersCollection 给测试 app 的 users 集合补上 name 字段(若缺失)并造一条用户记录,
+// 用于验证合并预览里 ownerName 的解析(users.name 优先,空则回退 email)。
+func addMergeUsersCollection(t *testing.T, app *application, name, email string) *core.Record {
+	t.Helper()
+
+	users, err := app.pb.FindCollectionByNameOrId("users")
+	if err != nil {
+		users = core.NewBaseCollection("users")
+		users.Fields.Add(&core.TextField{Name: "name"})
+		if err := app.pb.Save(users); err != nil {
+			t.Fatalf("创建 users 集合失败: %v", err)
+		}
+	}
+	if users.Fields.GetByName("name") == nil {
+		users.Fields.Add(&core.TextField{Name: "name"})
+		if err := app.pb.Save(users); err != nil {
+			t.Fatalf("为 users 添加 name 字段失败: %v", err)
+		}
+	}
+
+	user := core.NewRecord(users)
+	user.Set("name", name)
+	user.Set("email", email)
+	// auth 集合的 password 字段在保存时会校验非空(即使这里只用于 display name 解析)。
+	user.Set("password", "password123")
+	if err := app.pb.Save(user); err != nil {
+		t.Fatalf("保存 users 测试记录失败: %v", err)
+	}
+	return user
+}
+
+// TestBuildMergePreviewSurvivorOwnerName 预览要返回保留者 owner 的显示名:
+// 与列表/详情同口径(name 优先,空则 email);owner 为空时为空串。
+func TestBuildMergePreviewSurvivorOwnerName(t *testing.T) {
+	app := newTestPimApp(t)
+	addMergeOwnershipFields(t, app)
+	owner := addMergeUsersCollection(t, app, "王五", "wang@example.com")
+
+	// 保留者 created 更早,owner 指向真实用户。
+	survivor := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": owner.Id, "visibility": visibilityPublic,
+	})
+	time.Sleep(5 * time.Millisecond)
+	other := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": owner.Id, "visibility": visibilityPublic,
+	})
+
+	preview, err := app.buildMergePreview(app.pb, mergeRequest{
+		Kind:      mergeKindPersons,
+		EditingID: other.Id,
+		OtherID:   survivor.Id,
+		Fields:    map[string]any{"last_name": "张", "first_name": "三"},
+	})
+	if err != nil {
+		t.Fatalf("生成预览失败: %v", err)
+	}
+	if preview.SurvivorOwner != owner.Id {
+		t.Errorf("survivorOwner 应为 %q,得到 %q", owner.Id, preview.SurvivorOwner)
+	}
+	if preview.SurvivorOwnerName != "王五" {
+		t.Errorf("survivorOwnerName 应为用户显示名 %q,得到 %q", "王五", preview.SurvivorOwnerName)
+	}
+
+	t.Run("owner 为空时显示名为空串", func(t *testing.T) {
+		emptyOwnerSurvivor := saveTestPerson(t, app, "李", "四", nil)
+		time.Sleep(5 * time.Millisecond)
+		emptyOwnerOther := saveTestPerson(t, app, "李", "四", nil)
+
+		emptyPreview, err := app.buildMergePreview(app.pb, mergeRequest{
+			Kind:      mergeKindPersons,
+			EditingID: emptyOwnerOther.Id,
+			OtherID:   emptyOwnerSurvivor.Id,
+			Fields:    map[string]any{"last_name": "李", "first_name": "四"},
+		})
+		if err != nil {
+			t.Fatalf("生成空 owner 预览失败: %v", err)
+		}
+		if emptyPreview.SurvivorOwner != "" {
+			t.Errorf("空 owner 的 survivorOwner 应为空串,得到 %q", emptyPreview.SurvivorOwner)
+		}
+		if emptyPreview.SurvivorOwnerName != "" {
+			t.Errorf("空 owner 的 survivorOwnerName 应为空串,得到 %q", emptyPreview.SurvivorOwnerName)
+		}
+	})
+}
+
+// TestAuthorizeMergeOrderDocuments400vs403 固定鉴权顺序的实际行为(不是安全性声明):
+// 记录不存在 → 400;记录存在但无权 → 403。已认证成员可据此区分两者,
+// 因此 loadMergeRecords/authorizeMergeRequest 的注释不得再声称「不会泄漏记录存在性」;
+// 15 位随机 id 让按 id 枚举私有记录不可行,是实际风险很低的唯一理由。
+func TestAuthorizeMergeOrderDocuments400vs403(t *testing.T) {
+	app := newTestPimApp(t)
+	addMergeOwnershipFields(t, app)
+
+	const ownerA = "aaaaaaaaaaaaaaa"
+	privateA := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": ownerA, "visibility": visibilityPrivate,
+	})
+	privateB := saveTestPerson(t, app, "张", "三", map[string]any{
+		"owner": ownerA, "visibility": visibilityPrivate,
+	})
+	viewer := saveTestPerson(t, app, "李", "四", nil)
+	requestEvent := &core.RequestEvent{Auth: viewer}
+
+	// 对方 id 不存在:加载阶段返回 400,发生在鉴权之前。
+	_, _, err := loadMergeRecords(app.pb, mergeRequest{
+		Kind:      mergeKindPersons,
+		EditingID: privateA.Id,
+		OtherID:   "zzzzzzzzzzzzzzz",
+	})
+	var bad *mergeBadRequestError
+	if !errors.As(err, &bad) {
+		t.Fatalf("不存在的记录应返回 *mergeBadRequestError(400),得到 %T(%v)", err, err)
+	}
+
+	// 两条记录都存在但无权:鉴权返回 403。
+	err = app.authorizeMergeRequest(app.pb, requestEvent, mergeRequest{
+		Kind:      mergeKindPersons,
+		EditingID: privateA.Id,
+		OtherID:   privateB.Id,
+		Fields:    map[string]any{"last_name": "张", "first_name": "三"},
+	})
+	var apiErr *router.ApiError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("存在但无权应返回 *router.ApiError(403),得到 %T(%v)", err, err)
+	}
+	if apiErr.Status != http.StatusForbidden {
+		t.Errorf("存在但无权应返回 403,得到 %d(%s)", apiErr.Status, apiErr.Message)
+	}
+}
+
+// TestMergeRoutesRequireLogin 两个合并接口都挂在 /api/social 下,必须要求登录:
+// 匿名调用要在进入 handler 前被 authz.RequirePermission 拒绝(401),不能依赖
+// handler 的 canEdit 兜底(public 记录对匿名用户本可编辑)。
+// setupPimMergeRoutes 自带 OnServe 绑定,这里手动 Trigger 一个 ServeEvent(与
+// PocketBase ApiScenario 注册自定义路由的方式一致),从而走到真实路由与中间件。
+func TestMergeRoutesRequireLogin(t *testing.T) {
+	app := newTestPimApp(t)
+	// newTestPimApp 只装 PIM 钩子;生产由 main 调 setupPimMergeRoutes,测试手动装。
+	app.setupPimMergeRoutes()
+	authz.RegisterRolePermissions("member", "social.read", "social.write")
+
+	baseRouter, err := apis.NewRouter(app.pb)
+	if err != nil {
+		t.Fatalf("创建 API router 失败: %v", err)
+	}
+	serveEvent := &core.ServeEvent{App: app.pb, Router: baseRouter}
+	if err := app.pb.OnServe().Trigger(serveEvent); err != nil {
+		t.Fatalf("触发 OnServe 失败: %v", err)
+	}
+	mux, err := baseRouter.BuildMux()
+	if err != nil {
+		t.Fatalf("构建路由失败: %v", err)
+	}
+
+	for _, path := range []string{"/api/social/merge/preview", "/api/social/merge"} {
+		t.Run(path, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"kind":"persons"}`))
+			request.Header.Set("content-type", "application/json")
+			recorder := httptest.NewRecorder()
+			mux.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusUnauthorized {
+				t.Errorf("匿名请求 %s 应返回 401(需要登录),得到 %d: %s",
+					path, recorder.Code, recorder.Body.String())
+			}
+		})
 	}
 }
 

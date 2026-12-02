@@ -15,7 +15,12 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table'
-import { formatMergeCreated, mergeLabels } from '@/lib/merge-labels'
+import {
+  formatMergeCreated,
+  formatSurvivorOwner,
+  mergeLabels
+} from '@/lib/merge-labels'
+import { canEditAccess, visibilityMeta } from '@/lib/social-access'
 import { errorToast, successToast } from '@/lib/toast'
 import {
   commitMerge,
@@ -23,6 +28,7 @@ import {
   type MergeInput,
   type MergeKind
 } from '@/services/api-pim-merge'
+import type { Access } from '@/services/api-social'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 // 合并确认对话框:字段结果由后端计算(与落库同一套规则),前端只负责展示与提交。
@@ -33,6 +39,8 @@ export default function MergeDialog({
   input,
   editingLabel,
   otherLabel,
+  editingAccess,
+  otherAccess,
   onOpenChange,
   onMerged
 }: {
@@ -41,6 +49,9 @@ export default function MergeDialog({
   input: MergeInput | null
   editingLabel: string
   otherLabel: string
+  // 合并双方当前的 access:任一方不可编辑时提交会被后端 403,前端提前禁用。
+  editingAccess?: Access
+  otherAccess?: Access
   onOpenChange(open: boolean): void
   onMerged(survivorId: string): void
 }) {
@@ -75,6 +86,11 @@ export default function MergeDialog({
   })
 
   const preview = previewQuery.data
+  // 合并要求两条记录都可编辑(own/public);任一方为 share 只读时后端会 403,前端直接禁用。
+  const canMerge = canEditAccess(editingAccess) && canEditAccess(otherAccess)
+  const survivorVisibility = preview
+    ? visibilityMeta(preview.survivorVisibility)
+    : null
   const previewError = previewQuery.isError
     ? previewQuery.error instanceof Error
       ? previewQuery.error.message
@@ -125,6 +141,22 @@ export default function MergeDialog({
 
         {open && preview && (
           <>
+            {/* 预览返回的保留者归属:合并结果沿用保留者原 owner/visibility,不继承另一条 */}
+            <div className='bg-muted/40 grid gap-2 rounded-md border p-3 text-sm sm:grid-cols-2'>
+              <p className='min-w-0'>
+                <span className='text-muted-foreground'>保留者归属：</span>
+                <span className='break-all'>
+                  {formatSurvivorOwner(
+                    preview.survivorOwnerName,
+                    preview.survivorOwner
+                  )}
+                </span>
+              </p>
+              <p>
+                <span className='text-muted-foreground'>保留者可见性：</span>
+                {survivorVisibility?.label ?? '—'}
+              </p>
+            </div>
             <div className='max-h-[55vh] overflow-auto rounded-md border'>
               <Table>
                 <TableHeader>
@@ -153,6 +185,14 @@ export default function MergeDialog({
                 </TableBody>
               </Table>
             </div>
+            <p className='text-muted-foreground text-sm'>
+              合并结果沿用保留者的归属与可见性，被合并记录的归属/可见性不会覆盖保留者。
+            </p>
+            {!canMerge && (
+              <p className='text-destructive text-sm'>
+                两条记录都必须可编辑才能合并；共享（只读）记录无法合并。
+              </p>
+            )}
             <p className='text-destructive text-sm'>
               此操作不可撤销;被合并的记录将被删除,其关系、事件参与方会改指到保留记录。
             </p>
@@ -170,7 +210,10 @@ export default function MergeDialog({
             type='button'
             variant='destructive'
             disabled={
-              !preview || previewQuery.isError || commitMutation.isPending
+              !preview ||
+              previewQuery.isError ||
+              commitMutation.isPending ||
+              !canMerge
             }
             onClick={() => commitMutation.mutate()}>
             {commitMutation.isPending ? '合并中…' : '确认合并'}

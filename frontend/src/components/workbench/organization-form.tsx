@@ -33,12 +33,15 @@ import {
   updateOrganization
 } from '@/services/api-organizations'
 import { type MergeInput } from '@/services/api-pim-merge'
+import type { Access } from '@/services/api-social'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useForm, useWatch, type Resolver } from 'react-hook-form'
+import AccessBanner from './access-banner'
 import DuplicateOrganizationHint from './duplicate-organization-hint'
 import MergeDialog from './merge-dialog'
+import VisibilitySelect from './visibility-select'
 
 // 组织新建/编辑共用表单;名称必填,资源评级 1-5,地图链接为可空 URL
 export default function OrganizationForm({
@@ -53,6 +56,9 @@ export default function OrganizationForm({
   onMerged?(survivorId: string): void
 }) {
   const queryClient = useQueryClient()
+
+  // 可见性只有创建者(own)能改;共享/公开记录即使可编辑内容,也不能改归属可见性。
+  const canChangeVisibility = !organization || organization.access === 'own'
 
   // schema 带 default 的字段使 zod 输入类型为可选,与 RHF 期望的字段类型不完全一致,
   // 故按输出类型(即 OrganizationFormFields)断言 resolver;同时显式声明转换值类型避免泛型别名未解析
@@ -69,7 +75,8 @@ export default function OrganizationForm({
           email: organization.email,
           map: organization.map,
           address: organization.address,
-          notes: organization.notes
+          notes: organization.notes,
+          visibility: organization.visibility ?? 'private'
         }
       : {
           name: '',
@@ -79,7 +86,8 @@ export default function OrganizationForm({
           email: '',
           map: '',
           address: '',
-          notes: ''
+          notes: '',
+          visibility: 'private'
         }
   })
 
@@ -121,6 +129,11 @@ export default function OrganizationForm({
   // 候选名称同时冻结,避免候选列表随后刷新导致对话框标签变化。
   const [mergeInput, setMergeInput] = useState<MergeInput | null>(null)
   const [mergeOtherLabel, setMergeOtherLabel] = useState('')
+  // 合并双方的可编辑性来自各自记录的 access(对话框据此禁用提交)。
+  const [mergeAccess, setMergeAccess] = useState<{
+    editing?: Access
+    other?: Access
+  }>({})
 
   // 新建模式没有 organization,不提供合并入口
   function openMerge(candidate: Organization) {
@@ -131,12 +144,17 @@ export default function OrganizationForm({
       otherId: candidate.id,
       fields: form.getValues()
     })
+    setMergeAccess({
+      editing: organization.access,
+      other: candidate.access
+    })
     setMergeOtherLabel(candidate.name || '未命名组织')
   }
 
   function closeMerge() {
     setMergeInput(null)
     setMergeOtherLabel('')
+    setMergeAccess({})
   }
 
   return (
@@ -158,6 +176,14 @@ export default function OrganizationForm({
             </Button>
           </div>
         </div>
+
+        {organization && (
+          <AccessBanner
+            access={organization.access}
+            ownerName={organization.ownerName}
+            visibility={organization.visibility}
+          />
+        )}
 
         {/* 疑似重复组织警示(仅命中时显示,标题栏之下);合并入口仅编辑模式出现 */}
         <DuplicateOrganizationHint
@@ -218,6 +244,30 @@ export default function OrganizationForm({
             <InputField form={form} name='email' label='邮箱' />
             <InputField form={form} name='map' label='地图链接' />
             <InputField form={form} name='address' label='地址' />
+            <FormField
+              control={form.control}
+              name='visibility'
+              render={({ field }) => (
+                <FormItem>
+                  <div className='flex items-baseline justify-between'>
+                    <FormLabel>可见性</FormLabel>
+                    <FormMessage className='text-xs font-normal' />
+                  </div>
+                  <FormControl>
+                    <VisibilitySelect
+                      disabled={!canChangeVisibility}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                    />
+                  </FormControl>
+                  {!canChangeVisibility && (
+                    <p className='text-muted-foreground text-xs'>
+                      仅创建者可修改可见性
+                    </p>
+                  )}
+                </FormItem>
+              )}
+            />
             <div className='col-span-2'>
               <TextAreaField form={form} name='notes' label='备注' rows={4} />
             </div>
@@ -231,6 +281,8 @@ export default function OrganizationForm({
         input={mergeInput}
         editingLabel={currentNameLabel}
         otherLabel={mergeOtherLabel}
+        editingAccess={mergeAccess.editing}
+        otherAccess={mergeAccess.other}
         onOpenChange={(open) => {
           if (!open) closeMerge()
         }}
