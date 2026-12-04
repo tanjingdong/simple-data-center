@@ -27,6 +27,7 @@ func (app *application) socialRecordJSON(rec *core.Record, uid string, superuser
 
 	out["access"] = string(accessOfRecord(rec, uid, superuser))
 	out["ownerName"] = app.ownerName(rec.GetString("owner"))
+	out["updatedByName"] = app.ownerName(rec.GetString("updated_by"))
 
 	if rec.Collection().Name == "persons" {
 		if _, hasIdCard := out["id_card"]; hasIdCard {
@@ -56,10 +57,10 @@ func (app *application) ownerName(ownerID string) string {
 	return socialUserName(user)
 }
 
-// ownerNames 批量解析 records 的 owner 显示名(owner id → name/email):
-// 只查询一次 users 建索引,再按 records 中出现的 owner 取值,避免逐条查询的 N+1。
-// 空 owner、已删除用户或未被任何记录引用的用户不会出现在返回 map 中
-// (调用方按 map 取值天然得到空串);同一 owner 出现在多条记录里只保留一个条目。
+// ownerNames 批量解析 records 的 owner / updated_by 显示名(id → name/email):
+// 只查询一次 users 建索引,再按 records 中出现的 id 取值,避免逐条查询的 N+1。
+// 空 id、已删除用户或未被任何记录引用的用户不会出现在返回 map 中
+// (调用方按 map 取值天然得到空串);同一 id 只保留一个条目。
 func (app *application) ownerNames(records []*core.Record) map[string]string {
 	names := make(map[string]string)
 	if len(records) == 0 {
@@ -80,18 +81,22 @@ func (app *application) ownerNames(records []*core.Record) map[string]string {
 		if rec == nil {
 			continue
 		}
-		ownerID := strings.TrimSpace(rec.GetString("owner"))
-		if ownerID == "" {
-			continue
+		for _, id := range []string{
+			strings.TrimSpace(rec.GetString("owner")),
+			strings.TrimSpace(rec.GetString("updated_by")),
+		} {
+			if id == "" {
+				continue
+			}
+			if _, resolved := names[id]; resolved {
+				continue
+			}
+			user, found := byID[id]
+			if !found {
+				continue
+			}
+			names[id] = socialUserName(user)
 		}
-		if _, resolved := names[ownerID]; resolved {
-			continue
-		}
-		user, found := byID[ownerID]
-		if !found {
-			continue
-		}
-		names[ownerID] = socialUserName(user)
 	}
 
 	return names

@@ -487,6 +487,14 @@ func TestCommitMergePersonRewritesEvents(t *testing.T) {
 	a := saveTestPerson(t, app, "张", "三", nil)
 	event := saveTestEvent(t, app, "与[[p:"+a.Id+"|张三]]和[[p:"+b.Id+"|老张]]开会")
 
+	// 合并会改写摘要:不得让 autodate 把 updated(用户可见的「最后更新时间」)刷成合并时刻。
+	before, err := app.pb.FindRecordById("events", event.Id)
+	if err != nil {
+		t.Fatalf("重查合并前事件失败: %v", err)
+	}
+	updatedBefore := before.GetString("updated")
+	time.Sleep(5 * time.Millisecond)
+
 	if _, err := app.commitMerge(app.pb, mergeRequest{
 		Kind:      mergeKindPersons,
 		EditingID: a.Id,
@@ -503,6 +511,9 @@ func TestCommitMergePersonRewritesEvents(t *testing.T) {
 	want := "与[[p:" + b.Id + "|张三]]和[[p:" + b.Id + "|老张]]开会"
 	if got := reloaded.GetString("summary"); got != want {
 		t.Errorf("事件摘要应为 %q,得到 %q", want, got)
+	}
+	if got := reloaded.GetString("updated"); got != updatedBefore {
+		t.Errorf("合并改写摘要不得刷新 updated:合并前 %q,合并后 %q", updatedBefore, got)
 	}
 }
 

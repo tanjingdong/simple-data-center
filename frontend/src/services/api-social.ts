@@ -45,6 +45,10 @@ export type EventWithAccess = Event & {
   visibility: Visibility
   access: Access
   ownerName: string
+  importance: number
+  tags: string[]
+  updated_by: string
+  updatedByName: string
 }
 
 // 事件列表/搜索接口的统一分页响应。
@@ -372,6 +376,8 @@ export function fetchMergePreview(input: MergeInput): Promise<MergePreview> {
 // 失效覆盖,这里只负责 social 前缀,不替代那些失效。
 export function invalidateSocialCaches(): void {
   queryClient.invalidateQueries({ queryKey: ['social'] })
+  // 合并会服务端重写事件 summary 里的 token,大事纪页的旧名字也要跟着刷新。
+  queryClient.invalidateQueries({ queryKey: ['chronicle'] })
 }
 
 // 事务内执行合并,返回保留者 id。

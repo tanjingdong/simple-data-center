@@ -18,6 +18,8 @@ const ev = (o: Partial<Event> = {}): Event => ({
   happen_at: '2026-01-01',
   type: EMPLOYMENT_TYPE,
   summary: `任 [[p:${PID}|张三]] [[o:${OID}|龙餐馆]]`,
+  importance: 2,
+  tags: [],
   ...o
 })
 
@@ -54,7 +56,9 @@ describe('initialEventFormValues(打开时初始值)', () => {
       happen_at: TODAY,
       type: PREFILLED_TYPE,
       summary: `[[p:${PID}|张三]]`,
-      visibility: 'private'
+      visibility: 'private',
+      importance: 2,
+      tags: []
     })
   })
 
@@ -88,7 +92,9 @@ describe('initialEventFormValues(打开时初始值)', () => {
       happen_at: '2026-03-02',
       type: '电话',
       summary: '回访',
-      visibility: 'private'
+      visibility: 'private',
+      importance: 2,
+      tags: []
     })
   })
 
@@ -98,6 +104,32 @@ describe('initialEventFormValues(打开时初始值)', () => {
     expect(
       initialEventFormValues(event, undefined, undefined, TODAY).visibility
     ).toBe('public')
+  })
+
+  it('大事纪场景只影响新建:编辑不重套 public 默认值', () => {
+    const event = ev({ visibility: 'share', importance: 4, tags: ['党建'] })
+    const values = initialEventFormValues(
+      event,
+      undefined,
+      undefined,
+      TODAY,
+      'chronicle'
+    )
+    expect(values.visibility).toBe('share')
+    expect(values.importance).toBe(4)
+    expect(values.tags).toEqual(['党建'])
+  })
+
+  it('大事纪新建:可见性 public、等级不预选(0)', () => {
+    const values = initialEventFormValues(
+      undefined,
+      undefined,
+      undefined,
+      TODAY,
+      'chronicle'
+    )
+    expect(values.visibility).toBe('public')
+    expect(values.importance).toBe(0)
   })
 
   it('关闭后换一条事件再打开:初始值跟随最新事件,不残留上一条', () => {

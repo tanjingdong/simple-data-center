@@ -645,7 +645,11 @@ func (app *application) commitMerge(base core.App, req mergeRequest) (string, er
 }
 
 // rewriteEventTokens 把事件摘要里的 [[kind:oldID|label]] 全部改指 newID,
-// 保留原 label 与每一次出现;摘要无变化时不写库(避免无谓刷新 updated)。
+// 保留原 label 与每一次出现;摘要无变化时不写库。
+//
+// 改写走裸 SQL 而不是 base.Save:autodate 的 updated 会在 Save 时被刷成合并时刻,
+// 而 updated 现在是用户可见的「最后更新时间」——一次合并只是把指针改向保留者,
+// 不该让几十条旧事件集体宣称"今天刚被编辑过"。updated_by 同样保持原值。
 func rewriteEventTokens(base core.App, kind, oldID, newID string) error {
 	events, err := base.FindRecordsByFilter(
 		"events", "summary ~ {:needle}", "", 0, 0,
@@ -661,8 +665,10 @@ func rewriteEventTokens(base core.App, kind, oldID, newID string) error {
 		if rewritten == summary {
 			continue
 		}
-		event.Set("summary", rewritten)
-		if err := base.Save(event); err != nil {
+		if _, err := base.DB().
+			NewQuery("UPDATE events SET summary = {:summary} WHERE id = {:id}").
+			Bind(dbx.Params{"summary": rewritten, "id": event.Id}).
+			Execute(); err != nil {
 			return err
 		}
 	}

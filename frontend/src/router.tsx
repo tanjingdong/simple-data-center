@@ -24,6 +24,7 @@ import LoginPage from './pages/auth/login'
 import ResetPasswordPage from './pages/auth/reset-password'
 import VerifyEmailPage from './pages/auth/verify-email'
 import CenterPage from './pages/center'
+import ChroniclePage from './pages/chronicle'
 import ErrorPage from './pages/error'
 import FilesPage from './pages/files/files-page'
 import GtdListPage from './pages/gtd/index'
@@ -176,6 +177,15 @@ const gtdPrintRoute = createRoute({
   path: 'print',
   component: GtdPrintPage,
   beforeLoad: () => ({ getTitle: () => '打印清单' })
+})
+
+// 大事纪:基于 events 的部门工作大事记,登录用户经数据大厅进入。
+const chronicleRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'chronicle',
+  component: ChroniclePage,
+  pendingComponent: Spinner,
+  beforeLoad: requireVerifiedUser('大事纪')
 })
 
 const privacyPolicyRoute = createRoute({
@@ -341,6 +351,7 @@ const routeTree = rootRoute.addChildren([
     healthSummaryRoute
   ]),
   gtdRoute.addChildren([gtdIndexRoute, gtdPrintRoute]),
+  chronicleRoute,
   privacyPolicyRoute,
   authRoute.addChildren([
     loginRoute,

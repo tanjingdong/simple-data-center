@@ -12,6 +12,16 @@ export function todayLocalDate(now: Date = new Date()): string {
   return `${year}-${month}-${day}`
 }
 
+// formatLocalDate 把 ISO 时间戳(如 PocketBase 的 updated)格式化为本地 yyyy-MM-dd。
+// 与 todayLocalDate 同一口径:直接 slice(0,10) 取的是 UTC 日期,
+// 东八区 00:00-07:59 的编辑会被显示成前一天。
+export function formatLocalDate(iso: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return todayLocalDate(date)
+}
+
 // 新建事件保存前是否需要二次确认:所选日期早于该人最新任职事件的日期时,
 // 新事件不会成为「最新」,概况六项不会变化——必须让用户明确知道再决定。
 // latestDate 缺失(首条任职/尚未加载)或 date 为空(schema 会拦截)时不确认。

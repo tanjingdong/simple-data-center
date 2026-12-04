@@ -196,6 +196,9 @@ func saveSocialEvent(t *testing.T, app *tests.TestApp, data map[string]any) *cor
 	if _, ok := data["type"]; !ok {
 		data["type"] = "meeting"
 	}
+	if _, ok := data["importance"]; !ok {
+		data["importance"] = 2
+	}
 	return saveSocialTestRecord(t, app, "events", data)
 }
 
@@ -720,11 +723,11 @@ func TestEventCRUDPermissions(t *testing.T) {
 
 // TestEventCreateDefaults 锁定创建语义:
 //   - owner 取当前登录用户(忽略请求体里的 owner);
-//   - visibility 未提交或提交空串 → private(R7);
+//   - visibility 必须显式提交(空串/缺失由 TestEventCreateRequiresVisibility 覆盖 400);
 //   - 返回序列化后的记录(access=own)。
 func TestEventCreateDefaults(t *testing.T) {
 	var creatorID string
-	runSocialEventRequest(t, "创建事件:owner 取当前用户、空 visibility 落 private", http.MethodPost,
+	runSocialEventRequest(t, "创建事件:owner 取当前用户、显式 private 落库", http.MethodPost,
 		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
 			creator := saveSocialTestUser(t, testApp, "creator@example.com", "甲", "member")
 			other := saveSocialTestUser(t, testApp, "other@example.com", "乙", "member")
@@ -733,8 +736,8 @@ func TestEventCreateDefaults(t *testing.T) {
 			return socialEventRequestSpec{
 				url:   "/api/social/events",
 				token: socialEventTestAuthToken(t, creator),
-				body: `{"happen_at":"2026-03-01 09:00:00.000Z","type":"meeting",` +
-					`"summary":"创建测试","visibility":"","owner":"` + other.Id + `"}`,
+				body: `{"happen_at":"2026-03-01 09:00:00.000Z","type":"meeting","importance":2,` +
+					`"summary":"创建测试","visibility":"private","owner":"` + other.Id + `"}`,
 				status: http.StatusOK,
 				content: []string{
 					`"summary":"创建测试"`,
@@ -760,6 +763,129 @@ func TestEventCreateDefaults(t *testing.T) {
 				t.Errorf("summary 应为 %q,得到 %q", "创建测试", got)
 			}
 		})
+}
+
+// TestEventCreateRequiresVisibility 锁定「可见性必须显式声明」:
+// 缺字段或空串都不再隐式补 private,一律 400,避免客户端漏传时静默写出私有数据。
+func TestEventCreateRequiresVisibility(t *testing.T) {
+	runSocialEventRequest(t, "创建事件:缺少 visibility → 400", http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
+			user := saveSocialTestUser(t, testApp, "creator@example.com", "甲", "member")
+			return socialEventRequestSpec{
+				url:    "/api/social/events",
+				token:  socialEventTestAuthToken(t, user),
+				body:    `{"happen_at":"2026-03-01 09:00:00.000Z","importance":2,"summary":"创建测试"}`,
+				status:  http.StatusBadRequest,
+				content: []string{`"message"`},
+			}
+		}, nil)
+}
+
+// TestEventImportanceAndTagsRoundTrip 锁定新字段往返:
+// importance/tags 原样落库并回显,summary 不再要求含参与方 token。
+func TestEventImportanceAndTagsRoundTrip(t *testing.T) {
+	runSocialEventRequest(t, "创建事件:标签与等级往返,且允许不含提及", http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
+			user := saveSocialTestUser(t, testApp, "creator@example.com", "甲", "member")
+			return socialEventRequestSpec{
+				url:   "/api/social/events",
+				token: socialEventTestAuthToken(t, user),
+				body: `{"happen_at":"2026-03-01 09:00:00.000Z","importance":4,` +
+					`"tags":["党建","表彰"],"summary":"部门完成年度考核","visibility":"public"}`,
+				status:  http.StatusOK,
+				content: []string{`"importance":4`, `"党建"`, `"表彰"`, `"visibility":"public"`},
+			}
+		}, func(t *testing.T, testApp *tests.TestApp, res *http.Response) {
+			body := decodeSocialEventBody(t, res)
+			saved := findSavedSocialEvent(t, testApp, socialEventBodyID(t, body))
+			if got := saved.GetFloat("importance"); got != 4 {
+				t.Errorf("importance 应为 4,得到 %v", got)
+			}
+			if got := saved.GetStringSlice("tags"); len(got) != 2 || got[0] != "党建" {
+				t.Errorf("tags 应为 [党建 表彰],得到 %v", got)
+			}
+		})
+}
+
+// TestEventImportanceZeroRejected 锁定「不允许空」:number 字段 required + min 挡 0。
+func TestEventImportanceZeroRejected(t *testing.T) {
+	runSocialEventRequest(t, "创建事件:importance=0 → 400", http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
+			user := saveSocialTestUser(t, testApp, "creator@example.com", "甲", "member")
+			return socialEventRequestSpec{
+				url:    "/api/social/events",
+				token:  socialEventTestAuthToken(t, user),
+				body:    `{"happen_at":"2026-03-01 09:00:00.000Z","importance":0,"summary":"测试","visibility":"private"}`,
+				status:  http.StatusBadRequest,
+				content: []string{`"message"`},
+			}
+		}, nil)
+}
+
+// TestEventUpdatedByAudit 锁定创建时的审计字段:updated_by 恒为当前用户,
+// 请求体里的 updated_by 被忽略(与 owner 同口径)。
+func TestEventUpdatedByAudit(t *testing.T) {
+	runSocialEventRequest(t, "创建:updated_by 为当前用户,伪造被忽略", http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
+			creator := saveSocialTestUser(t, testApp, "a@example.com", "甲", "member")
+			other := saveSocialTestUser(t, testApp, "b@example.com", "乙", "member")
+			return socialEventRequestSpec{
+				url:   "/api/social/events",
+				token: socialEventTestAuthToken(t, creator),
+				body: `{"happen_at":"2026-03-01 09:00:00.000Z","importance":2,"summary":"x",` +
+					`"visibility":"public","updated_by":"` + other.Id + `"}`,
+				status:  http.StatusOK,
+				content: []string{`"updated_by":"` + creator.Id + `"`, `"updatedByName":"甲"`},
+			}
+		}, nil)
+}
+
+// TestEventUpdatedByAuditOnUpdate 锁定协作编辑:非 owner 改 public 事件后,
+// updated_by 切换为编辑者;owner 保持不变。
+func TestEventUpdatedByAuditOnUpdate(t *testing.T) {
+	var eventID string
+	var editorID string
+	runSocialEventRequest(t, "更新:updated_by 切换为编辑者", http.MethodPatch,
+		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
+			creator := saveSocialTestUser(t, testApp, "a@example.com", "甲", "member")
+			editor := saveSocialTestUser(t, testApp, "b@example.com", "乙", "member")
+			editorID = editor.Id
+			event := saveSocialEvent(t, testApp, map[string]any{
+				"summary": "原始", "visibility": visibilityPublic, "owner": creator.Id,
+			})
+			eventID = event.Id
+			return socialEventRequestSpec{
+				url:     "/api/social/events/" + event.Id,
+				token:   socialEventTestAuthToken(t, editor),
+				body:    `{"summary":"乙改过"}`,
+				status:  http.StatusOK,
+				content: []string{`"updated_by":"` + editor.Id + `"`, `"updatedByName":"乙"`},
+			}
+		}, func(t *testing.T, testApp *tests.TestApp, res *http.Response) {
+			saved := findSavedSocialEvent(t, testApp, eventID)
+			if got := saved.GetString("updated_by"); got != editorID {
+				t.Errorf("落库 updated_by 应为编辑者 %q,得到 %q", editorID, got)
+			}
+		})
+}
+
+// TestEventListCarriesUpdatedByName 锁定列表批量解析:updated_by 与 owner 共用
+// 一次 users 查询,列表项同样带回 updatedByName。
+func TestEventListCarriesUpdatedByName(t *testing.T) {
+	runSocialEventRequest(t, "列表:回填 updatedByName", http.MethodGet,
+		func(t *testing.T, testApp *tests.TestApp) socialEventRequestSpec {
+			viewer := saveSocialTestUser(t, testApp, "v@example.com", "丙", "member")
+			editor := saveSocialTestUser(t, testApp, "e@example.com", "乙", "member")
+			saveSocialEvent(t, testApp, map[string]any{
+				"summary": "事件", "visibility": visibilityPublic, "updated_by": editor.Id,
+			})
+			return socialEventRequestSpec{
+				url:     "/api/social/events",
+				token:   socialEventTestAuthToken(t, viewer),
+				status:  http.StatusOK,
+				content: []string{`"updatedByName":"乙"`},
+			}
+		}, nil)
 }
 
 // TestEventsPagination 锁定分页语义:

@@ -1036,12 +1036,46 @@
         "max": 0,
         "min": 0,
         "name": "summary",
-        "pattern": "\\[\\[(p|o):",
+        "pattern": "",
         "presentable": false,
         "primaryKey": false,
         "required": true,
         "system": false,
         "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "f_importance",
+        "max": 5,
+        "min": 1,
+        "name": "importance",
+        "onlyInt": true,
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "f_tags",
+        "maxSize": 20000,
+        "name": "tags",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "hidden": false,
+        "id": "f_updated_by",
+        "maxSelect": 1,
+        "name": "updated_by",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
       },
       {
         "cascadeDelete": false,

@@ -23,12 +23,18 @@ export default function MultiSelect({
   value,
   onValueChange,
   placeholder = '选择…',
+  labels,
+  dots,
   className
 }: {
   options: string[]
   value: string[]
   onValueChange: (v: string[]) => void
   placeholder?: string
+  /** 选项值 → 展示文案(不传时直接展示值) */
+  labels?: Record<string, string>
+  /** 选项值 → 颜色点 class(与列表/时间轴的等级色标同源) */
+  dots?: Record<string, string>
   className?: string
 }) {
   const [open, setOpen] = useState(false)
@@ -48,8 +54,19 @@ export default function MultiSelect({
           role='combobox'
           aria-expanded={open}
           className={cn('h-9 w-full justify-between font-normal', className)}>
-          <span className='truncate'>
-            {value.length ? value.join('、') : placeholder}
+          <span className='flex min-w-0 flex-wrap items-center gap-1.5'>
+            {value.length ? (
+              value.map((v) => (
+                <span key={v} className='inline-flex items-center gap-1'>
+                  {dots?.[v] && (
+                    <span className={cn('size-1.5 rounded-full', dots[v])} />
+                  )}
+                  {labels?.[v] ?? v}
+                </span>
+              ))
+            ) : (
+              <span className='truncate'>{placeholder}</span>
+            )}
           </span>
           <ChevronsUpDown className='ml-auto size-4 shrink-0 opacity-50' />
         </Button>
@@ -71,7 +88,12 @@ export default function MultiSelect({
                       value.includes(option) ? 'opacity-100' : 'opacity-0'
                     )}
                   />
-                  <span>{option}</span>
+                  {dots?.[option] && (
+                    <span
+                      className={cn('mr-1 size-1.5 rounded-full', dots[option])}
+                    />
+                  )}
+                  <span>{labels?.[option] ?? option}</span>
                 </CommandItem>
               ))}
             </CommandGroup>

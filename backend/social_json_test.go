@@ -99,17 +99,19 @@ func TestOwnerNames(t *testing.T) {
 	})
 	// 同一个 owner 的第二条记录:不得产生第二个条目。
 	event := saveSocialTestRecord(t, testApp, "events", map[string]any{
-		"happen_at": time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC),
-		"summary":   "与爱丽丝相关的事件",
-		"owner":     alice.Id,
+		"happen_at":  time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC),
+		"summary":    "与爱丽丝相关的事件",
+		"importance": 2,
+		"owner":      alice.Id,
 	})
 	org := saveSocialTestRecord(t, testApp, "organizations", map[string]any{
 		"name":  "甲公司",
 		"owner": bob.Id,
 	})
 	ownerless := saveSocialTestRecord(t, testApp, "events", map[string]any{
-		"happen_at": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		"summary":   "无主事件",
+		"happen_at":  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		"summary":    "无主事件",
+		"importance": 2,
 	})
 	// 未入库的记录即可覆盖 owner 用户已被删除的场景。
 	stale := core.NewRecord(person.Collection())

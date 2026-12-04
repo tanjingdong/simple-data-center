@@ -10,6 +10,7 @@ const {
   fetchEmploymentEvents,
   fetchEventsByOrg,
   fetchEventsByPerson,
+  searchEventsMock,
   updateEventRecord
 } = vi.hoisted(() => ({
   createEventRecord: vi.fn(),
@@ -17,6 +18,7 @@ const {
   fetchEmploymentEvents: vi.fn(),
   fetchEventsByOrg: vi.fn(),
   fetchEventsByPerson: vi.fn(),
+  searchEventsMock: vi.fn(),
   updateEventRecord: vi.fn()
 }))
 
@@ -26,11 +28,13 @@ vi.mock('./api-social', () => ({
   fetchEmploymentEvents,
   fetchEventsByOrg,
   fetchEventsByPerson,
+  searchEvents: searchEventsMock,
   updateEvent: updateEventRecord
 }))
 
 import * as apiEvents from './api-events'
 import {
+  chronicleEventsQueryOptions,
   createEvent,
   deleteEvent,
   employmentEventsQueryOptions,
@@ -77,7 +81,27 @@ beforeEach(() => {
   fetchEmploymentEvents.mockReset()
   fetchEventsByOrg.mockReset()
   fetchEventsByPerson.mockReset()
+  searchEventsMock.mockReset()
   updateEventRecord.mockReset()
+})
+
+describe('chronicleEventsQueryOptions(大事纪全量可见事件)', () => {
+  it('查询键为 [chronicle, events] 且翻完所有页', async () => {
+    searchEventsMock
+      .mockResolvedValueOnce(page([event('evt000000000001', '第一条')], 1, 2))
+      .mockResolvedValueOnce(page([event('evt000000000002', '第二条')], 2, 2))
+
+    const options = chronicleEventsQueryOptions()
+    expect(options.queryKey).toEqual(['chronicle', 'events'])
+
+    const events = await run<EventRow[]>(options)
+    expect(events.map((e) => e.id)).toEqual([
+      'evt000000000001',
+      'evt000000000002'
+    ])
+    expect(searchEventsMock).toHaveBeenNthCalledWith(1, '', 1)
+    expect(searchEventsMock).toHaveBeenNthCalledWith(2, '', 2)
+  })
 })
 
 describe('eventsOfPersonQueryOptions(按人反查事件)', () => {
@@ -222,7 +246,9 @@ describe('事件 CRUD 委托 api-social', () => {
     const data = {
       happen_at: '2026-05-01',
       summary: `与[[p:${P1}|张三]]吃饭`,
-      visibility: 'private' as const
+      visibility: 'private' as const,
+      importance: 2,
+      tags: []
     }
 
     await createEvent(data)
@@ -236,7 +262,9 @@ describe('事件 CRUD 委托 api-social', () => {
     const data = {
       happen_at: '2026-05-02',
       summary: `与[[p:${P1}|张三]]通话`,
-      visibility: 'private' as const
+      visibility: 'private' as const,
+      importance: 2,
+      tags: []
     }
 
     await updateEvent('evt000000000001', data)

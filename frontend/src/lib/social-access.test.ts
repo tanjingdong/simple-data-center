@@ -64,11 +64,11 @@ describe('visibilityMeta', () => {
     })
     expect(visibilityMeta('share')).toEqual({
       label: '共享',
-      hint: '登录用户可见'
+      hint: '所有人可见，仅你可编辑'
     })
     expect(visibilityMeta('public')).toEqual({
       label: '公开',
-      hint: '所有人可见'
+      hint: '所有人可见，可编辑'
     })
   })
 

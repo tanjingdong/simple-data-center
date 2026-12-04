@@ -43,6 +43,7 @@ func main() {
 	app.setupPimMergeRoutes()
 	app.setupHealthHooks()
 	app.setupHealthRoutes()
+	app.setupChronicle()
 	app.disableHealthRouteLogging()
 
 	app.frpc = frpc.NewManager(app.pb)

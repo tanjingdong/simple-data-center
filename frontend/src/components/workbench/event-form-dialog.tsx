@@ -1,3 +1,4 @@
+import ImportanceSelect from '@/components/chronicle/importance-select'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -13,6 +14,7 @@ import {
   shouldResetOnOpen,
   type EventPrefill
 } from '@/lib/event-form-reset'
+import { mentionConfirmMessage, type EventScene } from '@/lib/event-scene'
 import {
   EMPLOYMENT_SUMMARY_TEMPLATE,
   shouldShowSummaryTemplate
@@ -31,6 +33,7 @@ import { useEffect, useRef } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import AccessBanner from './access-banner'
 import MentionEditor from './mention-editor'
+import TagInput from './tag-input'
 import VisibilitySelect from './visibility-select'
 
 // 事件录入弹窗:日期 + 类型 + @提及纪要编辑器。
@@ -45,7 +48,8 @@ export default function EventFormDialog({
   prefill,
   prefillType,
   backdateGuardDate,
-  event
+  event,
+  scene = 'contact'
 }: {
   open: boolean
   onOpenChange(open: boolean): void
@@ -53,27 +57,30 @@ export default function EventFormDialog({
   prefillType?: string
   backdateGuardDate?: string
   event?: Event
+  /** 录入场景:contact(联系人窗口)默认私有;chronicle(大事纪)默认公开 */
+  scene?: EventScene
 }) {
   const queryClient = useQueryClient()
-  // 事件可见性只有创建者(own)能改;新建默认 private。
+  // 事件可见性只有创建者(own)能改。
   const canChangeVisibility = !event || event.access === 'own'
 
   const form = useForm<EventFormFields, any, EventFormFields>({
     resolver: zodResolver(eventFormSchema) as Resolver<EventFormFields>,
-    defaultValues: {
-      happen_at: '',
-      type: '',
-      summary: '',
-      visibility: 'private'
-    }
+    defaultValues: initialEventFormValues(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      scene
+    )
   })
 
   // 打开边沿复位所需入参的最新值:每次渲染后同步进 ref,但不放进重置 effect 的依赖。
   // 否则父级重渲染(内联 prefill/prefillType 对象重建、后台数据刷新)会触发
   // form.reset,吞掉用户正在输入的日期与纪要。
-  const latestPropsRef = useRef({ prefill, prefillType, event })
+  const latestPropsRef = useRef({ prefill, prefillType, event, scene })
   useEffect(() => {
-    latestPropsRef.current = { prefill, prefillType, event }
+    latestPropsRef.current = { prefill, prefillType, event, scene }
   })
   // 上一轮的 open:把重置收敛为 false→true 的打开边沿,每次打开只初始化一次
   const wasOpenRef = useRef(false)
@@ -85,7 +92,13 @@ export default function EventFormDialog({
     // 打开时用当时最新的 prefill/prefillType/event 初始化
     const latest = latestPropsRef.current
     form.reset(
-      initialEventFormValues(latest.event, latest.prefill, latest.prefillType)
+      initialEventFormValues(
+        latest.event,
+        latest.prefill,
+        latest.prefillType,
+        undefined,
+        latest.scene
+      )
     )
   }, [open, form])
 
@@ -98,12 +111,16 @@ export default function EventFormDialog({
       // 用前缀失效覆盖 ['persons', id, 'events'] 与 ['organizations', id, 'events']。
       queryClient.invalidateQueries({ queryKey: ['persons'] })
       queryClient.invalidateQueries({ queryKey: ['organizations'] })
-      form.reset({
-        happen_at: '',
-        type: '',
-        summary: '',
-        visibility: 'private'
-      })
+      queryClient.invalidateQueries({ queryKey: ['chronicle'] })
+      form.reset(
+        initialEventFormValues(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          scene
+        )
+      )
       onOpenChange(false)
     },
     onError: (error) => errorToast(event ? '保存失败' : '记录事件失败', error)
@@ -127,6 +144,13 @@ export default function EventFormDialog({
               latestDate: backdateGuardDate
             })
             if (confirmMessage && !confirm(confirmMessage)) return
+            // 联系人窗口新建纯文字事件:软提醒一次;取消则不提交。
+            const mentionMessage = mentionConfirmMessage(
+              d.summary,
+              scene,
+              Boolean(event)
+            )
+            if (mentionMessage && !confirm(mentionMessage)) return
             mutation.mutate(d)
           })}>
           {event && (
@@ -157,6 +181,20 @@ export default function EventFormDialog({
                 <option key={type} value={type} />
               ))}
             </datalist>
+          </div>
+          <div className='space-y-1'>
+            <Label>重要等级</Label>
+            <ImportanceSelect
+              value={form.watch('importance') ?? 0}
+              onChange={(value) =>
+                form.setValue('importance', value, { shouldValidate: true })
+              }
+            />
+            {form.formState.errors.importance && (
+              <p className='text-destructive text-xs'>
+                {form.formState.errors.importance.message}
+              </p>
+            )}
           </div>
           <div className='space-y-1'>
             <Label>可见性</Label>
@@ -190,6 +228,20 @@ export default function EventFormDialog({
             {shouldShowSummaryTemplate(form.watch('type')) && (
               <p className='text-muted-foreground text-xs'>
                 {EMPLOYMENT_SUMMARY_TEMPLATE}
+              </p>
+            )}
+          </div>
+          <div className='space-y-1'>
+            <Label>标签</Label>
+            <TagInput
+              value={form.watch('tags') ?? []}
+              onChange={(next) =>
+                form.setValue('tags', next, { shouldValidate: true })
+              }
+            />
+            {form.formState.errors.tags && (
+              <p className='text-destructive text-xs'>
+                {form.formState.errors.tags.message}
               </p>
             )}
           </div>

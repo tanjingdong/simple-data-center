@@ -57,6 +57,7 @@ var socialEventProtectedFields = map[string]bool{
 	"id":             true,
 	"owner":          true,
 	"visibility":     true,
+	"updated_by":     true,
 	"collectionId":   true,
 	"collectionName": true,
 	"created":        true,
@@ -87,6 +88,16 @@ func socialEventTrimmedString(value any) string {
 		return strings.TrimSpace(v)
 	default:
 		return strings.TrimSpace(fmt.Sprint(v))
+	}
+}
+
+// isValidVisibility 判定 visibility 是否为 events 集合的三个合法取值。
+func isValidVisibility(value string) bool {
+	switch value {
+	case visibilityPrivate, visibilityShare, visibilityPublic:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -192,6 +203,7 @@ func socialEventListItem(record *core.Record, uid string, superuser bool) map[st
 	}
 	out["access"] = string(accessOfRecord(record, uid, superuser))
 	out["ownerName"] = ""
+	out["updatedByName"] = ""
 	return out
 }
 
@@ -266,6 +278,7 @@ func (app *application) respondSocialEventPage(
 	for _, record := range records {
 		item := socialEventListItem(record, uid, superuser)
 		item["ownerName"] = ownerNames[strings.TrimSpace(record.GetString("owner"))]
+		item["updatedByName"] = ownerNames[strings.TrimSpace(record.GetString("updated_by"))]
 		items = append(items, item)
 	}
 
@@ -384,14 +397,20 @@ func (app *application) socialEventCreate(re *core.RequestEvent) error {
 	// 显式写入空串而不是跳过 Set,避免响应里出现 owner=null 这种不确定形态。
 	record.Set("owner", uid)
 
-	// R7:空字符串视为"未提交",不写入空 select 值。
-	visibility := visibilityPrivate
-	if raw, ok := body["visibility"]; ok {
-		if submitted := socialEventTrimmedString(raw); submitted != "" {
-			visibility = submitted
-		}
+	// 可见性必须显式声明:缺失或空串不再隐式补 private——漏传即报错,
+	// 避免客户端以为"公开"却被静默写成私有(或反之)。
+	visibility := socialEventTrimmedString(body["visibility"])
+	if visibility == "" {
+		return re.BadRequestError("必须显式声明可见性(private/share/public)", nil)
+	}
+	if !isValidVisibility(visibility) {
+		return re.BadRequestError("可见性取值必须是 private/share/public", nil)
 	}
 	record.Set("visibility", visibility)
+	// 审计字段只认服务端身份:超管(uid 为空)不写,保留原值。
+	if uid != "" {
+		record.Set("updated_by", uid)
+	}
 
 	if err := re.App.Save(record); err != nil {
 		return re.BadRequestError("创建事件失败", err)
@@ -431,6 +450,9 @@ func (app *application) socialEventUpdate(re *core.RequestEvent) error {
 	}
 
 	applySocialEventBody(record, body)
+	if uid != "" {
+		record.Set("updated_by", uid)
+	}
 
 	if err := re.App.Save(record); err != nil {
 		return re.BadRequestError("更新事件失败", err)

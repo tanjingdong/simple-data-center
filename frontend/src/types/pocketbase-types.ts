@@ -86,6 +86,12 @@ export type EventsRecord = {
   happen_at: string
   type?: string
   summary: string
+  /** 1–5;5 重大历史性 / 4 档案级 / 3 阶段性 / 2 记录级 / 1 备忘级 */
+  importance: number
+  /** 标签名数组,不含 `#` */
+  tags: string[]
+  /** 最后更新人(仅服务端写入) */
+  updated_by?: string
 }
 
 // —— health_events ——

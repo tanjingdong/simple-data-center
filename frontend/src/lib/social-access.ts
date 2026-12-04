@@ -97,8 +97,8 @@ export interface VisibilityMeta {
 
 const VISIBILITY_META: Record<Visibility, VisibilityMeta> = {
   private: { label: '私有', hint: '仅自己可见' },
-  share: { label: '共享', hint: '登录用户可见' },
-  public: { label: '公开', hint: '所有人可见' }
+  share: { label: '共享', hint: '所有人可见，仅你可编辑' },
+  public: { label: '公开', hint: '所有人可见，可编辑' }
 }
 
 export const visibilityOptions: {

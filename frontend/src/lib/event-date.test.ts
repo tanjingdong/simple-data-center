@@ -2,9 +2,22 @@ import { describe, expect, it } from 'vitest'
 import {
   backdateConfirmMessage,
   eventBackdateConfirm,
+  formatLocalDate,
   shouldConfirmBackdate,
   todayLocalDate
 } from './event-date'
+
+describe('formatLocalDate', () => {
+  it('按本地时区输出 yyyy-MM-dd:本地凌晨的 UTC 时间戳不跨日', () => {
+    const local = new Date(2026, 5, 3, 0, 30)
+    expect(formatLocalDate(local.toISOString())).toBe('2026-06-03')
+  })
+
+  it('空值/非法值返回空串', () => {
+    expect(formatLocalDate('')).toBe('')
+    expect(formatLocalDate('not-a-date')).toBe('')
+  })
+})
 
 // 新建事件默认日期:本地日历的今天(不经 UTC,避免跨时区偏一天)
 describe('todayLocalDate', () => {

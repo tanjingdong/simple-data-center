@@ -5,6 +5,7 @@ import {
   fetchEmploymentEvents,
   fetchEventsByOrg,
   fetchEventsByPerson,
+  searchEvents,
   updateEvent as updateEventRecord,
   type EventWithAccess,
   type EventWriteFields,
@@ -82,6 +83,19 @@ export function employmentEventsQueryOptions() {
     queryKey: ['persons', 'employment-events'],
     queryFn: fetchEmploymentEvents,
     staleTime: 5 * 60 * 1000
+  })
+}
+
+// 大事纪:当前用户可见的全部事件(searchEvents 的 q 为空时退化为全量列表)。
+// 翻页统一交给 fetchAllEventPages,页面只做客户端筛选/分组。
+export async function fetchAllVisibleEvents(): Promise<EventWithAccess[]> {
+  return fetchAllEventPages((page) => searchEvents('', page ?? 1))
+}
+
+export function chronicleEventsQueryOptions() {
+  return queryOptions({
+    queryKey: ['chronicle', 'events'],
+    queryFn: fetchAllVisibleEvents
   })
 }
 

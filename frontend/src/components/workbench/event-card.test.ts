@@ -24,7 +24,10 @@ function event(overrides: Record<string, unknown> = {}) {
 
 // 事件卡内部用 useSuspenseQuery 读全量人员/组织名:预置同一组查询键的空数据,
 // 让静态渲染不用真的等待网络。
-function renderCard(access: 'own' | 'share' | 'public'): string {
+function renderCard(
+  access: 'own' | 'share' | 'public',
+  overrides: Record<string, unknown> = {}
+): string {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } }
   })
@@ -39,7 +42,7 @@ function renderCard(access: 'own' | 'share' | 'public'): string {
     React.createElement(
       QueryClientProvider,
       { client: queryClient },
-      React.createElement(EventCard, { event: event({ access }) })
+      React.createElement(EventCard, { event: event({ access, ...overrides }) })
     )
   )
 }
@@ -63,5 +66,13 @@ describe('EventCard 权限徽标', () => {
     const html = renderCard('share')
     expect(html).not.toContain('aria-label="编辑"')
     expect(html).not.toContain('aria-label="删除"')
+  })
+})
+
+describe('EventCard 等级与标签', () => {
+  it('显示重要等级与 #标签', () => {
+    const html = renderCard('own', { importance: 4, tags: ['党建'] })
+    expect(html).toContain('档案级事件')
+    expect(html).toContain('#党建')
   })
 })
