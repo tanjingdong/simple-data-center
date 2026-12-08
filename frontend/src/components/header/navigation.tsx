@@ -48,10 +48,10 @@ export default function Navigation() {
           <WrenchIcon className='size-4' />
           管理工具
         </Link>
-        {/* 帮助中心:目标为后端网关 /links/help-center(管理工具「链接管理」配置)。
-        未登录也显示;目标未配置/非法时网关返回报错页,此处无需任何分支逻辑。 */}
+        {/* 帮助中心:内置静态页 /help(随服务端发布,无存储);
+        未登录也可访问,内容由后端一次返回。 */}
         <a
-          href='/links/help-center'
+          href='/help'
           target='_blank'
           rel='noopener noreferrer'
           className='text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-sm transition-colors focus:outline-hidden'>

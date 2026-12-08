@@ -294,7 +294,7 @@ describe('CRUD 委托 api-social', () => {
     expect(deleteOrganizationRecord).toHaveBeenCalledWith('orgs00000000001')
   })
 
-  it('createOrganizationMinimal 只提交名称与默认资源评级', async () => {
+  it('createOrganizationMinimal 提交名称、默认资源评级与私有可见性', async () => {
     const created = makeOrg({ name: '甲公司' })
     createOrganizationRecord.mockResolvedValue(created)
 
@@ -303,7 +303,8 @@ describe('CRUD 委托 api-social', () => {
     ).resolves.toEqual({ id: created.id, label: '甲公司' })
     expect(createOrganizationRecord).toHaveBeenCalledWith({
       name: '甲公司',
-      importance_level: 3
+      importance_level: 3,
+      visibility: 'private'
     })
   })
 })

@@ -257,24 +257,37 @@ func TestOrganizationsListScope(t *testing.T) {
 }
 
 // TestOrganizationCreateDefaults 锁定创建语义:
-//   - owner 取当前登录用户(忽略请求体里的 owner),visibility 未提交时默认 private;
-//   - 提交空字符串 visibility 视为"未提交",同样落到 private,不写成空 select 值;
+//   - owner 取当前登录用户(忽略请求体里的 owner);
+//   - visibility 必须显式提交(private/share/public),缺失、空串或非法一律 400;
 //   - superuser 创建的记录 owner 为空。
 func TestOrganizationCreateDefaults(t *testing.T) {
 	var creatorID string
 
-	runSocialOrgRequest(t, "创建时 owner 取当前用户、visibility 默认 private",
-		http.MethodPost,
+	runSocialOrgRequest(t, "创建时必须显式提交 visibility", http.MethodPost,
 		func(t *testing.T, testApp *tests.TestApp) socialOrgRequestSpec {
 			creator := saveSocialTestUser(t, testApp, "creator@example.com", "甲", "member")
+
+			return socialOrgRequestSpec{
+				url:     "/api/social/organizations",
+				token:   socialOrgTestAuthToken(t, creator),
+				body:    `{"name":"新建公司"}`,
+				status:  http.StatusBadRequest,
+				content: []string{`"message"`, `必须显式声明可见性(private/share/public)`},
+			}
+		}, nil)
+
+	runSocialOrgRequest(t, "创建时 owner 取当前用户、visibility 按提交值",
+		http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialOrgRequestSpec {
+			creator := saveSocialTestUser(t, testApp, "creator2@example.com", "甲", "member")
 			other := saveSocialTestUser(t, testApp, "other@example.com", "乙", "member")
 			creatorID = creator.Id
 
 			return socialOrgRequestSpec{
 				url:   "/api/social/organizations",
 				token: socialOrgTestAuthToken(t, creator),
-				// 不带 visibility(默认 private),并故意带别人的 owner 验证被忽略。
-				body:   `{"name":"新建公司","owner":"` + other.Id + `"}`,
+				// 显式 private,并故意带别人的 owner 验证被忽略。
+				body:   `{"name":"新建公司","visibility":"private","owner":"` + other.Id + `"}`,
 				status: http.StatusOK,
 				content: []string{
 					`"name":"新建公司"`,
@@ -292,30 +305,35 @@ func TestOrganizationCreateDefaults(t *testing.T) {
 				t.Errorf("落库 owner 应为当前用户 %q,得到 %q", creatorID, got)
 			}
 			if got := saved.GetString("visibility"); got != visibilityPrivate {
-				t.Errorf("落库 visibility 应默认 %q,得到 %q", visibilityPrivate, got)
+				t.Errorf("落库 visibility 应为 %q,得到 %q", visibilityPrivate, got)
 			}
 		})
 
-	runSocialOrgRequest(t, "创建时提交空 visibility 视为未提交", http.MethodPost,
+	runSocialOrgRequest(t, "创建时提交空 visibility 返回 400", http.MethodPost,
 		func(t *testing.T, testApp *tests.TestApp) socialOrgRequestSpec {
-			creator := saveSocialTestUser(t, testApp, "creator2@example.com", "甲", "member")
+			creator := saveSocialTestUser(t, testApp, "creator3@example.com", "甲", "member")
 
 			return socialOrgRequestSpec{
 				url:     "/api/social/organizations",
 				token:   socialOrgTestAuthToken(t, creator),
 				body:    `{"name":"空可见性公司","visibility":""}`,
-				status:  http.StatusOK,
-				content: []string{`"name":"空可见性公司"`, `"visibility":"private"`},
+				status:  http.StatusBadRequest,
+				content: []string{`"message"`, `必须显式声明可见性(private/share/public)`},
 			}
-		},
-		func(t *testing.T, testApp *tests.TestApp, res *http.Response) {
-			id := socialOrgBodyID(t, decodeSocialOrgBody(t, res))
-			saved := findSavedSocialOrg(t, testApp, id)
+		}, nil)
 
-			if got := saved.GetString("visibility"); got != visibilityPrivate {
-				t.Errorf("空 visibility 不应落库,visibility 应为 %q,得到 %q", visibilityPrivate, got)
+	runSocialOrgRequest(t, "visibility 非法取值返回 400", http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialOrgRequestSpec {
+			creator := saveSocialTestUser(t, testApp, "creator4@example.com", "甲", "member")
+
+			return socialOrgRequestSpec{
+				url:     "/api/social/organizations",
+				token:   socialOrgTestAuthToken(t, creator),
+				body:    `{"name":"非法可见性公司","visibility":"bogus"}`,
+				status:  http.StatusBadRequest,
+				content: []string{`"message"`, `可见性取值必须是 private/share/public`},
 			}
-		})
+		}, nil)
 
 	runSocialOrgRequest(t, "超管创建:owner 为空且保存成功", http.MethodPost,
 		func(t *testing.T, testApp *tests.TestApp) socialOrgRequestSpec {
@@ -324,7 +342,7 @@ func TestOrganizationCreateDefaults(t *testing.T) {
 			return socialOrgRequestSpec{
 				url:     "/api/social/organizations",
 				token:   socialOrgTestAuthToken(t, superuser),
-				body:    `{"name":"超管公司"}`,
+				body:    `{"name":"超管公司","visibility":"private"}`,
 				status:  http.StatusOK,
 				content: []string{`"name":"超管公司"`, `"visibility":"private"`},
 			}

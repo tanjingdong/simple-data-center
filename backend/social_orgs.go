@@ -187,7 +187,7 @@ func (app *application) socialOrgView(re *core.RequestEvent) error {
 
 // socialOrgCreate 处理 POST /api/social/organizations:
 //   - owner 取当前登录用户,superuser 留空,请求体里的 owner 一律忽略;
-//   - visibility 未提交(或提交空串)时默认 private,提交值由 select 字段校验;
+//   - visibility 必须显式提交(private/share/public),缺失、空串或非法一律 400;
 //   - 返回 200 与序列化后的记录。
 func (app *application) socialOrgCreate(re *core.RequestEvent) error {
 	uid, superuser := socialOrgViewer(re)
@@ -209,14 +209,17 @@ func (app *application) socialOrgCreate(re *core.RequestEvent) error {
 	// 显式写入空串而不是跳过 Set,避免响应里出现 owner=null 这种不确定形态。
 	record.Set("owner", uid)
 
-	// R7:空字符串视为"未提交",不写入空 select 值。
-	visibility := visibilityPrivate
+	submitted := ""
 	if raw, ok := body["visibility"]; ok {
-		if submitted := socialOrgTrimmedString(raw); submitted != "" {
-			visibility = submitted
-		}
+		submitted = socialOrgTrimmedString(raw)
 	}
-	record.Set("visibility", visibility)
+	if submitted == "" {
+		return re.BadRequestError("必须显式声明可见性(private/share/public)", nil)
+	}
+	if !isValidVisibility(submitted) {
+		return re.BadRequestError("可见性取值必须是 private/share/public", nil)
+	}
+	record.Set("visibility", submitted)
 
 	if err := re.App.Save(record); err != nil {
 		return re.BadRequestError("创建组织失败", err)

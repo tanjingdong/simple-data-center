@@ -403,7 +403,7 @@ describe('CRUD 委托 api-social', () => {
     expect(deletePersonRecord).toHaveBeenCalledWith('pers00000000001')
   })
 
-  it('createPersonMinimal 只提交姓/名与默认信任评级', async () => {
+  it('createPersonMinimal 提交姓/名、默认信任评级与私有可见性', async () => {
     const created = makePerson({ last_name: '欧阳', first_name: '锋' })
     createPersonRecord.mockResolvedValue(created)
 
@@ -413,7 +413,8 @@ describe('CRUD 委托 api-social', () => {
     expect(createPersonRecord).toHaveBeenCalledWith({
       last_name: '欧阳',
       first_name: '锋',
-      trust_level: 3
+      trust_level: 3,
+      visibility: 'private'
     })
   })
 })

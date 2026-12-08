@@ -9,6 +9,7 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+	"github.com/pocketbase/pocketbase/tools/router"
 )
 
 // buildSocialWiringMux 在测试应用上安装生产同款的 social 路由总装并构建 HTTP mux。
@@ -21,7 +22,46 @@ import (
 func buildSocialWiringMux(t *testing.T, testApp *tests.TestApp) http.Handler {
 	t.Helper()
 
-	socialTestApplication(testApp).setupSocialRoutes()
+	mux, _, _ := buildSocialWiring(t, testApp)
+	return mux
+}
+
+// buildSocialWiringMuxWithApp 与 buildSocialWiringMux 相同,但同时返回业务 application,
+// 便于测试注入限流时钟或直接调用 handler。
+func buildSocialWiringMuxWithApp(
+	t *testing.T,
+	testApp *tests.TestApp,
+) (http.Handler, *application) {
+	t.Helper()
+
+	mux, app, _ := buildSocialWiring(t, testApp)
+	return mux, app
+}
+
+// buildSocialWiringRouter 返回装配完成、尚未 BuildMux 的 router,
+// 供 HasRoute 之类只在 router 上可用的断言使用。
+func buildSocialWiringRouter(
+	t *testing.T,
+	testApp *tests.TestApp,
+) (*router.Router[*core.RequestEvent], *application) {
+	t.Helper()
+
+	_, app, baseRouter := buildSocialWiring(t, testApp)
+	return baseRouter, app
+}
+
+// buildSocialWiring 装配 social 路由、合并路由与通用 API 中间件,触发 OnServe 并构建 mux。
+func buildSocialWiring(
+	t *testing.T,
+	testApp *tests.TestApp,
+) (http.Handler, *application, *router.Router[*core.RequestEvent]) {
+	t.Helper()
+
+	app := socialTestApplication(testApp)
+	app.setupSocialRoutes()
+	app.setupPimMergeRoutes()
+	app.setupAPIMiddleware()
+	app.setupHelp()
 
 	baseRouter, err := apis.NewRouter(testApp)
 	if err != nil {
@@ -35,7 +75,7 @@ func buildSocialWiringMux(t *testing.T, testApp *tests.TestApp) http.Handler {
 	if err != nil {
 		t.Fatalf("构建路由失败: %v", err)
 	}
-	return mux
+	return mux, app, baseRouter
 }
 
 // socialWiringGet 用给定的 Authorization 头 GET path,返回状态码与响应体。

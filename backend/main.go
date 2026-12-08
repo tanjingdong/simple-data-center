@@ -10,9 +10,10 @@ import (
 
 // application holds the core application state and configuration.
 type application struct {
-	pb     *pocketbase.PocketBase
-	config appConfig
-	frpc   *frpc.Manager
+	pb          *pocketbase.PocketBase
+	config      appConfig
+	frpc        *frpc.Manager
+	rateLimiter *apiRateLimiter
 }
 
 // appConfig holds the application's configuration settings.
@@ -52,6 +53,8 @@ func main() {
 	app.setupFilestore()
 	app.setupLinks()
 	app.setupUsertoken()
+	app.setupAPIMiddleware()
+	app.setupHelp()
 
 	if err := app.pb.Start(); err != nil {
 		log.Fatal(err)

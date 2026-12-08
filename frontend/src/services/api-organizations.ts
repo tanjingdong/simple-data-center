@@ -165,17 +165,19 @@ export async function createOrganization(data: OrganizationFormFields) {
   return org
 }
 
-// 提及下拉「快速新建组织」用最小创建:只提交 name + 默认资源评级。
+// 提及下拉「快速新建组织」用最小创建:只提交 name + 默认资源评级 + 私有可见性。
 // 与 createPersonMinimal 同理,不套 organizationFormSchema(不夹带全量表单默认值);
-// 类型断言只用于绕开「完整表单字段」的静态要求,运行时请求体仍只有下面两个键。
+// 类型断言只用于绕开「完整表单字段」的静态要求,运行时请求体仍只有下面三个键。
 // 但 importance_level 不能省:后端 organizations 钩子对 importance_level 调
 // validateRating(要求 1-5),省略时后端读到 0 → 400,故显式带 DEFAULT_IMPORTANCE_LEVEL。
+// visibility 同样必填:后端创建接口要求显式声明,省略即 400;快速新建固定落私有。
 export async function createOrganizationMinimal(input: {
   name: string
 }): Promise<{ id: string; label: string }> {
   const org = await createOrganizationRecord({
     name: input.name,
-    importance_level: DEFAULT_IMPORTANCE_LEVEL
+    importance_level: DEFAULT_IMPORTANCE_LEVEL,
+    visibility: 'private'
   } as OrganizationFormFields)
   await invalidateOrganizations()
   return { id: org.id, label: org.name }

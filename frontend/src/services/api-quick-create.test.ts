@@ -19,7 +19,7 @@ beforeEach(() => {
 })
 
 describe('createPersonMinimal', () => {
-  it('以 POST /api/social/persons 提交 { last_name, first_name, trust_level }', async () => {
+  it('以 POST /api/social/persons 提交 { last_name, first_name, trust_level, visibility }', async () => {
     send.mockResolvedValue({
       id: PERSON_ID,
       last_name: '张',
@@ -42,7 +42,8 @@ describe('createPersonMinimal', () => {
     expect(options.body).toEqual({
       last_name: '张',
       first_name: '三',
-      trust_level: 3
+      trust_level: 3,
+      visibility: 'private'
     })
     expect(options.body.trust_level).toBe(DEFAULT_TRUST_LEVEL)
   })
@@ -66,7 +67,7 @@ describe('createPersonMinimal', () => {
 })
 
 describe('createOrganizationMinimal', () => {
-  it('以 POST /api/social/organizations 提交 { name, importance_level }', async () => {
+  it('以 POST /api/social/organizations 提交 { name, importance_level, visibility }', async () => {
     send.mockResolvedValue({
       id: ORG_ID,
       name: '甲公司',
@@ -86,7 +87,8 @@ describe('createOrganizationMinimal', () => {
     // 同人员:importance_level 必须显式下发且等于 DEFAULT_IMPORTANCE_LEVEL(3)
     expect(options.body).toEqual({
       name: '甲公司',
-      importance_level: 3
+      importance_level: 3,
+      visibility: 'private'
     })
     expect(options.body.importance_level).toBe(DEFAULT_IMPORTANCE_LEVEL)
   })

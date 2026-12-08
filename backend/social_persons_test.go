@@ -297,22 +297,40 @@ func TestPersonsListScope(t *testing.T) {
 }
 
 // TestPersonCreateDefaults 锁定创建语义:owner 取当前登录用户(忽略请求体里的
-// owner),visibility 未提交时默认 private。
+// owner);visibility 必须显式提交,不再默认 private。
 func TestPersonCreateDefaults(t *testing.T) {
 	var creatorID string
 
-	runSocialPersonRequest(t, "创建时 owner 取当前用户、visibility 默认 private",
+	runSocialPersonRequest(t, "创建时必须显式提交 visibility",
 		http.MethodPost,
 		func(t *testing.T, testApp *tests.TestApp) socialPersonRequestSpec {
 			creator := saveSocialTestUser(t, testApp, "creator@example.com", "甲", "member")
+
+			return socialPersonRequestSpec{
+				url:    "/api/social/persons",
+				token:  socialPersonTestAuthToken(t, creator),
+				body:   `{"last_name":"新","first_name":"建"}`,
+				status: http.StatusBadRequest,
+				content: []string{
+					`"message"`,
+					`必须显式声明可见性(private/share/public)`,
+				},
+			}
+		},
+		nil)
+
+	runSocialPersonRequest(t, "创建时 owner 取当前用户、visibility 按提交值",
+		http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialPersonRequestSpec {
+			creator := saveSocialTestUser(t, testApp, "creator2@example.com", "甲", "member")
 			other := saveSocialTestUser(t, testApp, "other@example.com", "乙", "member")
 			creatorID = creator.Id
 
 			return socialPersonRequestSpec{
 				url:   "/api/social/persons",
 				token: socialPersonTestAuthToken(t, creator),
-				// 不带 visibility(默认 private),并故意带别人的 owner 验证被忽略。
-				body:   `{"last_name":"新","first_name":"建","owner":"` + other.Id + `"}`,
+				// 显式 private,并故意带别人的 owner 验证被忽略。
+				body:   `{"last_name":"新","first_name":"建","visibility":"private","owner":"` + other.Id + `"}`,
 				status: http.StatusOK,
 				content: []string{
 					`"last_name":"新"`,
@@ -333,9 +351,27 @@ func TestPersonCreateDefaults(t *testing.T) {
 				t.Errorf("落库 owner 应为当前用户 %q,得到 %q", creatorID, got)
 			}
 			if got := saved.GetString("visibility"); got != visibilityPrivate {
-				t.Errorf("落库 visibility 应默认 %q,得到 %q", visibilityPrivate, got)
+				t.Errorf("落库 visibility 应为 %q,得到 %q", visibilityPrivate, got)
 			}
 		})
+
+	runSocialPersonRequest(t, "visibility 非法取值返回 400",
+		http.MethodPost,
+		func(t *testing.T, testApp *tests.TestApp) socialPersonRequestSpec {
+			creator := saveSocialTestUser(t, testApp, "creator3@example.com", "甲", "member")
+
+			return socialPersonRequestSpec{
+				url:    "/api/social/persons",
+				token:  socialPersonTestAuthToken(t, creator),
+				body:   `{"last_name":"新","first_name":"建","visibility":"bogus"}`,
+				status: http.StatusBadRequest,
+				content: []string{
+					`"message"`,
+					`可见性取值必须是 private/share/public`,
+				},
+			}
+		},
+		nil)
 }
 
 // TestPersonUpdateRules 锁定更新语义:
@@ -599,7 +635,7 @@ func TestSuperuserCreatePerson(t *testing.T) {
 			return socialPersonRequestSpec{
 				url:     "/api/social/persons",
 				token:   socialPersonTestAuthToken(t, superuser),
-				body:    `{"last_name":"超","first_name":"管"}`,
+				body:    `{"last_name":"超","first_name":"管","visibility":"private"}`,
 				status:  http.StatusOK,
 				content: []string{`"last_name":"超"`, `"visibility":"private"`},
 			}

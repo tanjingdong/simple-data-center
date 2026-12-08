@@ -330,13 +330,14 @@ export async function createPerson(data: PersonFormFields) {
   return person
 }
 
-// 提及下拉「快速新建联系人」用最小创建:只提交姓/名两个必填字段 + 默认信任评级。
+// 提及下拉「快速新建联系人」用最小创建:只提交姓/名两个必填字段 + 默认信任评级 + 私有可见性。
 // 刻意不套 personFormSchema / PersonFormFields 的全量字段——mention 里只需要一条可引用的记录,
 // 若在这里补齐全量表单默认值(空串等),会让 schema 以后新增字段时「快速新建」被意外带上默认值。
-// 类型断言只用于绕开「完整表单字段」的静态要求,运行时请求体仍只有下面三个键。
+// 类型断言只用于绕开「完整表单字段」的静态要求,运行时请求体仍只有下面四个键。
 // 但评级不能省:后端 persons 钩子对 trust_level 调 validateRating(要求 1-5),
 // 字段省略时后端读到 0 → 400「trust_level 必须为 1-5 的整数(当前值: 0)」,
 // 因此必须显式带上 DEFAULT_TRUST_LEVEL(与表单默认值同源,见 person-schema)。
+// visibility 同样必填:后端创建接口要求显式声明,省略即 400;快速新建固定落私有。
 // label 由本地拼「姓+名」,与 buildPersonCandidateDisplay 口径一致(插入正文用的就是它)。
 export async function createPersonMinimal(input: {
   last_name: string
@@ -345,7 +346,8 @@ export async function createPersonMinimal(input: {
   const person = await createPersonRecord({
     last_name: input.last_name,
     first_name: input.first_name,
-    trust_level: DEFAULT_TRUST_LEVEL
+    trust_level: DEFAULT_TRUST_LEVEL,
+    visibility: 'private'
   } as PersonFormFields)
   await invalidatePersons()
   return { id: person.id, label: `${person.last_name}${person.first_name}` }
