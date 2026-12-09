@@ -14,14 +14,13 @@ import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { useEffect } from 'react'
 import { z } from 'zod/v4'
 import Spinner from './components/shared/spinner'
-import { requireVerifiedUser } from './lib/route-guards'
+import { requireModule, requireVerifiedUser } from './lib/route-guards'
 import { setTheme } from './lib/set-theme'
 import AdminHomePage from './pages/admin/admin-home'
 import AdminLayout from './pages/admin/admin-layout'
 import { adminTools } from './pages/admin/admin-tools'
 import ForgotPasswordPage from './pages/auth/forgot-password'
 import LoginPage from './pages/auth/login'
-import RegisterPage from './pages/auth/register'
 import ResetPasswordPage from './pages/auth/reset-password'
 import VerifyEmailPage from './pages/auth/verify-email'
 import CenterPage from './pages/center'
@@ -127,17 +126,6 @@ const loginRoute = createRoute({
   }
 })
 
-const registerRoute = createRoute({
-  getParentRoute: () => authRoute,
-  path: 'register',
-  component: RegisterPage,
-  beforeLoad: () => {
-    if (checkUserIsLoggedIn() && !checkEmailIsVerified())
-      throw redirect({ to: '/verify-email' })
-    return { getTitle: () => '注册' }
-  }
-})
-
 const verifyEmailRoute = createRoute({
   getParentRoute: () => authRoute,
   path: 'verify-email',
@@ -180,7 +168,7 @@ const filesRoute = createRoute({
   path: 'files',
   component: FilesPage,
   pendingComponent: Spinner,
-  beforeLoad: requireVerifiedUser('我的文件')
+  beforeLoad: requireModule('files', '我的文件')
 })
 
 const userSettingRoute = createRoute({
@@ -241,6 +229,12 @@ const adminToolRoutes = [
     path: 'usertoken',
     component: adminTools[3].component,
     beforeLoad: () => ({ getTitle: () => adminTools[3].label })
+  }),
+  createRoute({
+    getParentRoute: () => adminRoute,
+    path: 'users-roles',
+    component: adminTools[4].component,
+    beforeLoad: () => ({ getTitle: () => adminTools[4].label })
   })
 ]
 
@@ -258,7 +252,6 @@ const routeTree = rootRoute.addChildren([
   privacyPolicyRoute,
   authRoute.addChildren([
     loginRoute,
-    registerRoute,
     verifyEmailRoute,
     forgotPasswordRoute,
     resetPasswordRoute

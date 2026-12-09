@@ -1,4 +1,6 @@
 import { checkVerifiedUserIsLoggedIn } from '@/services/api-auth'
+import { myModulesQueryOptions } from '@/services/api-modules'
+import type { QueryClient } from '@tanstack/react-query'
 import { redirect } from '@tanstack/react-router'
 
 /**
@@ -12,5 +14,26 @@ export function requireVerifiedUser(title?: string) {
   return () => {
     if (!checkVerifiedUserIsLoggedIn()) throw redirect({ to: '/login' })
     return title ? { getTitle: () => title } : {}
+  }
+}
+
+/**
+ * 模块入口守卫:未登录跳登录页;当前账号没有被授予该模块时回数据大厅。
+ *
+ * 可见集合由服务端 /api/me/modules 计算(前端不持有全量清单做减法)。
+ * 查询失败时抛错落到路由 errorComponent —— 宁可不放行,也不误入。
+ */
+export function requireModule(key: string, title: string) {
+  return async ({ context }: { context: { queryClient: QueryClient } }) => {
+    if (!checkVerifiedUserIsLoggedIn()) throw redirect({ to: '/login' })
+
+    const modules = await context.queryClient.ensureQueryData(
+      myModulesQueryOptions
+    )
+    if (!modules.some((module) => module.key === key)) {
+      throw redirect({ to: '/center' })
+    }
+
+    return { getTitle: () => title }
   }
 }

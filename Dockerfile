@@ -15,6 +15,10 @@ RUN bun run build:client
 FROM golang:1.26-alpine AS builder-go
 WORKDIR /app
 
+# Go 1.26+ 默认启用 encoding/json v2,与 PocketBase v0.39.4 的集合解码不兼容
+# (管理后台导入/编辑集合时服务端无限递归崩溃)。编译时关闭 jsonv2 实验特性(不要用 GOEXPERIMENT=none,Go 1.27 下会打不开数据库)。
+ENV GOEXPERIMENT=nojsonv2
+
 COPY --from=builder-bun /app/backend .
 RUN go mod download
 RUN CGO_ENABLED=0 go build -tags production -o longhabit

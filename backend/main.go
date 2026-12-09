@@ -38,6 +38,8 @@ func main() {
 	app.mountFs()
 	app.loadAuthEmailTemplates()
 	app.setupAuthHooks()
+	app.setupAuthz()
+	app.setupModules()
 	app.disableHealthRouteLogging()
 
 	app.frpc = frpc.NewManager(app.pb)
